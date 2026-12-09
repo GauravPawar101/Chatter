@@ -9,13 +9,16 @@
  * provenance of every byte in it stays one command away.
  *
  * Usage:
- *   node scripts/build-kat.mjs            # regenerate kat.json from raw/
- *   node scripts/build-kat.mjs --check    # exit non-zero if kat.json is stale
+ *   pnpm vectors          # regenerate kat.json + kat.json.sha256 from raw/
+ *   pnpm vectors:check    # fail if kat.json is stale or does not match its digest
  *
- * See `packages/core/test/vectors/README.md` for where `raw/` comes from.
+ * `--check` rebuilds from `raw/` when those inputs are present (a developer
+ * machine) and otherwise only verifies the committed digest (CI, where `raw/`
+ * is not checked out). See `packages/core/test/vectors/README.md`.
  */
 
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -524,34 +527,79 @@ function build() {
   };
 }
 
+const DIGEST = path.join(VECTORS, "kat.json.sha256");
 const checkOnly = process.argv.includes("--check");
-const serialised = `${JSON.stringify(build(), null, 2)}\n`;
+const rawPresent = fs.existsSync(
+  path.join(RAW, "ML-KEM-keyGen-FIPS203_prompt.json"),
+);
 
-if (checkOnly) {
-  const current = fs.existsSync(OUT) ? fs.readFileSync(OUT, "utf8") : "";
-  if (current !== serialised) {
-    console.error("test/vectors/kat.json is stale — run: node scripts/build-kat.mjs");
-    process.exit(1);
-  }
-  console.log("test/vectors/kat.json is up to date");
-} else {
-  fs.writeFileSync(OUT, serialised);
+const sha256Hex = (text) =>
+  createHash("sha256").update(text, "utf8").digest("hex");
+
+function recordedDigest() {
+  if (!fs.existsSync(DIGEST)) return null;
+  return fs.readFileSync(DIGEST, "utf8").trim().split(/\s+/)[0];
+}
+
+function summarize(serialised) {
   const counts = JSON.parse(serialised);
-  const summarize = (value) =>
+  const size = (value) =>
     Array.isArray(value)
       ? value.length
       : Object.values(value).reduce(
-          (total, inner) =>
-            total + (Array.isArray(inner) ? inner.length : 0),
+          (total, inner) => total + (Array.isArray(inner) ? inner.length : 0),
           0,
         );
+  return (
+    `  mlKem=${size(counts.mlKem)} mlDsa=${size(counts.mlDsa)} ` +
+    `hkdf=${size(counts.hkdf)} sha=${size(counts.sha)} ` +
+    `gcm=${size(counts.aesGcm256)} gcmSiv=${counts.aesGcmSiv256.length} ` +
+    `xchacha=${counts.xchacha20Poly1305.length}`
+  );
+}
+
+if (checkOnly) {
+  if (!fs.existsSync(OUT)) {
+    console.error("test/vectors/kat.json is missing — run: pnpm vectors");
+    process.exit(1);
+  }
+  const current = fs.readFileSync(OUT, "utf8");
+
+  if (rawPresent) {
+    // With the upstream inputs present we can do the real check: rebuild and
+    // compare byte for byte.
+    const rebuilt = `${JSON.stringify(build(), null, 2)}\n`;
+    if (current !== rebuilt) {
+      console.error("test/vectors/kat.json is stale — run: pnpm vectors");
+      process.exit(1);
+    }
+  }
+
+  // Always verify the committed digest, so a hand edit to kat.json (with or
+  // without raw/ around) has to be a deliberate change to two files.
+  const expected = recordedDigest();
+  const actual = sha256Hex(current);
+  if (expected === null) {
+    console.error("test/vectors/kat.json.sha256 is missing — run: pnpm vectors");
+    process.exit(1);
+  }
+  if (expected !== actual) {
+    console.error(
+      "test/vectors/kat.json does not match kat.json.sha256 — run: pnpm vectors",
+    );
+    process.exit(1);
+  }
+  console.log(
+    rawPresent
+      ? "test/vectors/kat.json is up to date (rebuilt from raw/)"
+      : "test/vectors/kat.json matches kat.json.sha256 (raw/ absent, integrity check only)",
+  );
+} else {
+  const serialised = `${JSON.stringify(build(), null, 2)}\n`;
+  fs.writeFileSync(OUT, serialised);
+  fs.writeFileSync(DIGEST, `${sha256Hex(serialised)}  kat.json\n`);
   console.log(
     `wrote ${path.relative(REPO, OUT)} (${Buffer.byteLength(serialised)} bytes)`,
   );
-  console.log(
-    `  mlKem=${summarize(counts.mlKem)} mlDsa=${summarize(counts.mlDsa)} ` +
-      `hkdf=${summarize(counts.hkdf)} sha=${summarize(counts.sha)} ` +
-      `gcm=${summarize(counts.aesGcm256)} gcmSiv=${counts.aesGcmSiv256.length} ` +
-      `xchacha=${counts.xchacha20Poly1305.length}`,
-  );
+  console.log(summarize(serialised));
 }

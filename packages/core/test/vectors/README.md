@@ -1,12 +1,18 @@
 # Test vectors
 
 `kat.json` is the fixture every known-answer test in this package reads. It is
-**generated — do not edit it by hand.**
+**generated — do not edit it by hand.** `kat.json.sha256` is its committed
+digest.
 
 ```bash
-node scripts/build-kat.mjs          # regenerate kat.json
-node scripts/build-kat.mjs --check  # fail if kat.json is stale (used by CI)
+pnpm vectors          # regenerate kat.json and kat.json.sha256
+pnpm vectors:check    # fail if kat.json is stale or its digest has drifted
 ```
+
+`vectors:check` rebuilds from `raw/` when those inputs are present, so on a
+developer machine it catches a real staleness. In CI `raw/` is not checked out,
+so it verifies `kat.json` against the committed digest instead — which still
+forces any change to the fixture to be a deliberate edit of two files.
 
 ## Provenance
 
@@ -50,7 +56,7 @@ cp /tmp/gcm/gcmEncryptExtIV256.rsp /tmp/gcm/gcmDecrypt256.rsp raw/
 curl -fsSL https://www.rfc-editor.org/rfc/rfc8452.txt -o rfc/rfc8452.txt
 curl -fsSL https://www.ietf.org/archive/id/draft-irtf-cfrg-xchacha-03.txt -o rfc/xchacha-draft.txt
 
-node ../../../../scripts/build-kat.mjs
+node ../../../../scripts/build-kat.mjs   # or, from the repo root: pnpm vectors
 ```
 
 ## What is deliberately *not* here
