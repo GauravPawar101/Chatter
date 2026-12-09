@@ -1,0 +1,17 @@
+{
+  "name": "@gossip/extension",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MV3 background worker, Gmail content scripts, sandboxed iframes, UI",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@gossip/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.1"
+  }
+}
