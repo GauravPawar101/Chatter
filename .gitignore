@@ -4,3 +4,9 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 *.log
+
+# Upstream known-answer vectors are ~30 MB of inputs we do not use; only the
+# normalised `kat.json` derived from them is committed.
+# See packages/core/test/vectors/README.md to re-fetch them.
+packages/core/test/vectors/raw/
+packages/core/test/vectors/rfc/

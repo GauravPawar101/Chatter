@@ -30,5 +30,8 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Known-answer vectors are current
+        run: pnpm vectors:check
+
       - name: Test
         run: pnpm test

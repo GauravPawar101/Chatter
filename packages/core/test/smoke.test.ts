@@ -4,6 +4,6 @@ import { CORE_VERSION } from "../src/index";
 
 describe("@gossip/core", () => {
   it("loads", () => {
-    expect(CORE_VERSION).toBe("0.0.0");
+    expect(CORE_VERSION).toBe("0.1.0");
   });
 });

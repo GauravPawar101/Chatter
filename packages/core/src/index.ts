@@ -1,9 +1,88 @@
 /**
- * @gossip/core — cryptography, wire format, keystore interfaces, tests.
+ * `@gossip/core` — cryptography, wire format, and keystore interfaces.
  *
- * This package must never depend on DOM or browser APIs (see SPEC.md §3).
- * Milestone M1 implements the hybrid KEM, signatures, AEAD, suites, and
- * the armored wire format here.
+ * This package must never depend on DOM or browser APIs (SPEC.md §3); it runs
+ * in the extension's service worker, in a sandboxed iframe, and under Node in
+ * CI without a shim.
+ *
+ * Milestone M1 ships the hybrid KEM, signatures, AEAD, KDF, padding, key
+ * commitment, context binding, and the armored wire format. See SPEC.md §2.
  */
 
-export const CORE_VERSION = "0.0.0";
+export const CORE_VERSION = "0.1.0";
+
+// Errors — the fail-closed contract lives here.
+export { CryptoError, GossipError, ParseError, VerificationError } from "./errors.js";
+
+// Primitives.
+export { kemFor, kemCipherTextLength, kemPublicKeyLength, generateKemKeyPair, HYBRID_LABEL, HYBRID_MLKEM768_X25519, HYBRID_MLKEM1024_X25519 } from "./kem.js";
+export { sigFor, signatureLength, signMessage, verifyMessage, cosign, verifyCosign, cosignPublicKey, generateCosignKeyPair, generateSigningKeyPair, SIGN_CONTEXT } from "./sign.js";
+export { aeadFor, XCHACHA20_POLY1305, AES_256_GCM, AES_256_GCM_SIV, type Aead } from "./aead.js";
+export { kdfFor, HKDF_SHA512, HKDF_SHA3_256, type Kdf } from "./kdf.js";
+export { pad, unpad, padLength, padBucket } from "./pad.js";
+export {
+  IDENTITY_ALGORITHMS,
+  IDENTITY_CONTEXT,
+  generateIdentity,
+  identityPublicKey,
+  identitySigner,
+  signIdentity,
+  verifyIdentity,
+  type IdentityAlgorithm,
+  type IdentityKeyPair,
+} from "./identity.js";
+
+// Suites.
+export {
+  AEAD,
+  DEFAULT_SUITE,
+  KDF,
+  KEM,
+  PAD,
+  SIG,
+  SUITES,
+  findSuite,
+  knownIds,
+  type Suite,
+} from "./suites.js";
+
+// Wire format.
+export {
+  COMMIT_TAG_LENGTH,
+  CRC_LENGTH,
+  FLAG_COSIGN,
+  HEADER_LENGTH,
+  KEY_ID_LENGTH,
+  MAGIC,
+  MAX_MESSAGE,
+  MAX_RECIPIENTS,
+  SENDER_ID_LENGTH,
+  VERSION,
+  decrypt,
+  encrypt,
+  keyIdFor,
+  parseEnvelope,
+  parseInner,
+  senderIdFor,
+  type DecryptOptions,
+  type EncryptParams,
+  type ParsedEnvelope,
+  type ParsedInner,
+  type ParsedRecipient,
+} from "./envelope.js";
+export { ARMOR_BEGIN, ARMOR_END, armor, dearmor, type ArmorHeaders } from "./armor.js";
+
+// Encoding helpers.
+export { base64Decode, base64Encode } from "./base64.js";
+export {
+  Reader,
+  concatBytes,
+  constantTimeEqual,
+  crc24,
+  crc24Bytes,
+  hexToBytes,
+  toHex,
+  u16be,
+  u32be,
+} from "./bytes.js";
+export { systemRandom, type RandomSource } from "./random.js";
