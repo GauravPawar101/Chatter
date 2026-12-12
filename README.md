@@ -37,4 +37,4 @@ Attachments, non-Gmail providers, a key directory server, mobile.
 
 ## License
 
-[Apache-2.0](LICENSE)
+[MIT](LICENSE)

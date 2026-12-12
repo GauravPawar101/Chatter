@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "description": "Hybrid post-quantum encryption for Gmail — Manifest V3 extension, local-only, no servers",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "packageManager": "pnpm@8.10.0",
   "engines": {
     "node": ">=22"
