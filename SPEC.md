@@ -278,6 +278,12 @@ header := "GSKV"(4) | version(1) | presetId(1) | memoryKiB(4) | iterations(4)
   error for both so the opener never becomes an oracle for which part of a
   blob an attacker got right. Records are decoded only after the
   authentication tag passes.
+- **Locking:** the vault locks after 15 minutes without activity (validated
+  0–24 h in core), and *always* on browser close — unlocked state is never
+  written to storage, so it cannot survive the process, and unlocking always
+  means re-deriving the key from the passphrase through `openVault` again.
+  The lock state is timestamps only; it contains no key material by
+  construction, and an unreadable clock locks rather than staying open.
 
 ## 6. Rotation and old private keys
 

@@ -170,3 +170,18 @@ export {
   type RotationSetting,
   type RotationSettings,
 } from "./rotation.js";
+
+// Vault lock state machine (SPEC.md §5 "Lock and storage").
+export {
+  DEFAULT_IDLE_TIMEOUT_MS,
+  DEFAULT_LOCK_SETTINGS,
+  LOCKED,
+  MAX_IDLE_TIMEOUT_MS,
+  idleRemainingMs,
+  lockIfIdle,
+  recordActivity,
+  unlockVault,
+  validateLockSettings,
+  type LockSettings,
+  type LockStatus,
+} from "./lock.js";
