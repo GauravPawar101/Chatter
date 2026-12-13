@@ -284,6 +284,13 @@ header := "GSKV"(4) | version(1) | presetId(1) | memoryKiB(4) | iterations(4)
   means re-deriving the key from the passphrase through `openVault` again.
   The lock state is timestamps only; it contains no key material by
   construction, and an unreadable clock locks rather than staying open.
+- **Backup:** a backup re-seals the records under the passphrase into a
+  `GOSSIP BACKUP` armor block — different delimiters from messages, so a
+  backup cannot be decrypted as mail and a captured message cannot be
+  offered as a restore file. Restore is armor + `openVault` with the same
+  passphrase; there is no other recovery path (THREAT_MODEL). A malformed
+  document, a non-vault body, or hostile KDF parameters fail as
+  `ParseError` *before* any derivation runs.
 
 ## 6. Rotation and old private keys
 

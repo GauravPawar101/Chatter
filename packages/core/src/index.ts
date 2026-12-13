@@ -70,7 +70,17 @@ export {
   type ParsedInner,
   type ParsedRecipient,
 } from "./envelope.js";
-export { ARMOR_BEGIN, ARMOR_END, armor, dearmor, type ArmorHeaders } from "./armor.js";
+export {
+  ARMOR_BEGIN,
+  ARMOR_END,
+  BACKUP_ARMOR_BEGIN,
+  BACKUP_ARMOR_END,
+  armor,
+  armorBlock,
+  dearmor,
+  dearmorBlock,
+  type ArmorHeaders,
+} from "./armor.js";
 
 // Encoding helpers.
 export { base64Decode, base64Encode } from "./base64.js";
@@ -185,3 +195,11 @@ export {
   type LockSettings,
   type LockStatus,
 } from "./lock.js";
+
+// Encrypted backup and restore (SPEC.md §4 "Gossip backup file", §5.1).
+export {
+  createBackup,
+  parseBackup,
+  restoreBackup,
+  type BackupOptions,
+} from "./backup.js";
