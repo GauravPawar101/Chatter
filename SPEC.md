@@ -228,7 +228,7 @@ Three presets (**Balanced** default, **Paranoid**, **Custom**) plus a searchable
 | Category | Examples (default in bold) |
 | --- | --- |
 | Cryptography | **Format: OpenPGP (default) / Gossip envelope**, cipher **AES-256**, hash **SHA-512**, compression **none**, key type **Ed25519 + Curve25519 (legacy)**, AEAD **off**; envelope settings (suite, KDF, padding bucket, hybrid signatures) appear only when the envelope format is selected |
-| Keys and rotation | **Rotation interval 90 days**/30/180/manual, expiry reminder, rotate on key-change event |
+| Keys and rotation | **Rotation interval 90 days**/30/180/manual, expiry reminder **on** (7 days before due), rotate on key-change event **on** |
 | Retired keys | **Kept (default)**, grace period 14 days, auto-burn after N days *(opt-in destruction — see §6)* |
 | Contacts and trust | **Auto-accept signed rotations on**, warn on unverified contacts, require verification before sending off, offer post-quantum per contact **on where they have a Gossip bundle** (contacts with only a PGP key show a permanent **classical only** badge) |
 | Reading | **Banner per message**/auto-decrypt verified contacts/never auto, remember choice per thread |
@@ -280,6 +280,19 @@ header := "GSKV"(4) | version(1) | presetId(1) | memoryKiB(4) | iterations(4)
   authentication tag passes.
 
 ## 6. Rotation and old private keys
+
+**Schedule** (§5 "Keys and rotation"): a key comes due for rotation 30, **90**
+(default), or 180 days after it was created — or on a `manual` schedule, which
+never comes due on its own. The expiry reminder fires 7 days before the due
+date and keeps firing afterwards, so an overdue key cannot become invisible.
+Rotation also fires on a **key-change event** when `rotate-on-key-change` is
+set (default on): if the user's own key material is observed to have diverged
+from what was last known — a restored backup, a replaced vault, a clone — a
+fresh key is rotated in rather than letting the diverged state stand. Both
+triggers default on because rotation is non-destructive: the old key is
+retired and kept (see below), so an automatic rotation costs a new key and
+loses nothing. Invalid schedule settings are rejected in core, not clamped —
+an interval that silently parsed as `manual` would mean keys stop rotating.
 
 **Private keys are kept by default; destruction is an explicit user choice** (issue #11).
 

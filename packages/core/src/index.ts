@@ -153,3 +153,20 @@ export {
   usableRecords,
   type RetentionPolicy,
 } from "./keystore.js";
+
+// Rotation schedule and operation (SPEC.md §5 "Keys and rotation", §6).
+export {
+  DEFAULT_ROTATION_SETTINGS,
+  ROTATION_INTERVALS,
+  ROTATION_REMINDER_LEAD_DAYS,
+  isRotationDue,
+  isRotationReminderDue,
+  nextRotationAt,
+  rotateRecord,
+  rotationReminderAt,
+  validateRotationSettings,
+  type KeyReplacement,
+  type RotationInterval,
+  type RotationSetting,
+  type RotationSettings,
+} from "./rotation.js";
