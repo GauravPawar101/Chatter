@@ -102,7 +102,13 @@ export interface VaultRecord {
   readonly retiredAt: number | null;
   /** When the user chose to destroy this record, or null to keep it. */
   readonly burnAt: number | null;
-  /** The private key material itself. */
+  /**
+   * The private key material itself.
+   *
+   * Empty **if and only if** the record is burned (`burnAt` set): the burn
+   * keeps a tombstone so the UI can say "burned at T", while the key
+   * material it held is gone. `sealVault` refuses every other combination.
+   */
   readonly secret: Uint8Array;
 }
 
@@ -128,13 +134,17 @@ const KIND_TO_ID: Readonly<Record<VaultRecordKind, number>> = Object.freeze({
 
 /**
  * Timestamps are stored as 64-bit big-endian milliseconds; `0` encodes
- * `null`. Epoch zero is not a plausible event time for a retired or burned
- * key, so the sentinel cannot collide with a real value.
+ * `null`. Epoch zero therefore cannot be stored as a real event time — a
+ * record retired "at null" would be indistinguishable from one never
+ * retired — so it is rejected here rather than sealed into a vault that
+ * could not be opened again.
  */
 function encodeTimestamp(value: number | null, label: string): Uint8Array {
   if (value === null) return concatBytes(u32be(0), u32be(0));
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new ParseError(`${label} must be a non-negative integer, got ${value}`);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new ParseError(
+      `${label} must be a positive integer (0 is reserved for "absent"), got ${value}`,
+    );
   }
   const high = Math.floor(value / 0x1_0000_0000);
   const low = value - high * 0x1_0000_0000;
@@ -186,8 +196,18 @@ function encodeRecord(record: VaultRecord): Uint8Array {
     addressBytes = concatBytes(u16be(encoded.length), encoded);
   }
 
-  if (!(record.secret instanceof Uint8Array) || record.secret.length === 0) {
-    throw new ParseError("vault record secret must be a non-empty Uint8Array");
+  if (!(record.secret instanceof Uint8Array)) {
+    throw new ParseError("vault record secret must be a Uint8Array");
+  }
+  const burned = record.burnAt !== null;
+  if (record.secret.length === 0 && !burned) {
+    throw new ParseError("record secret is empty");
+  }
+  if (record.secret.length > 0 && burned) {
+    // The burn's whole point is that the material cannot come back; a
+    // burned record that still carries a secret means the invariant was
+    // broken somewhere upstream, so refuse to seal it.
+    throw new ParseError("burned record still holds secret material");
   }
   if (record.secret.length > MAX_SECRET_LENGTH) {
     throw new ParseError(`vault record secret exceeds ${MAX_SECRET_LENGTH} bytes`);
@@ -238,8 +258,11 @@ function decodeRecord(reader: Reader): VaultRecord {
   }
 
   const secret = reader.take(reader.u32("record secret length"), "record secret");
-  if (secret.length === 0) {
+  if (secret.length === 0 && burnAt === null) {
     throw new ParseError("record secret is empty");
+  }
+  if (secret.length > 0 && burnAt !== null) {
+    throw new ParseError("burned record still holds secret material");
   }
 
   return {

@@ -22,17 +22,21 @@ import {
   MAX_VAULT_RECORDS,
   ParseError,
   VAULT_HEADER_LENGTH,
+  VAULT_MAGIC,
   VAULT_NONCE_LENGTH,
   VAULT_SALT_LENGTH,
   VAULT_VERSION,
   customArgon2id,
+  deriveVaultKeyAsync,
   openVault,
+  presetToId,
   readVaultHeader,
   sealVault,
   type Argon2idParams,
   type VaultRecord,
 } from "../src/index";
-import { hexToBytes, toHex } from "../src/bytes";
+import { XCHACHA20_POLY1305 } from "../src/aead";
+import { concatBytes, hexToBytes, toHex, u16be, u32be } from "../src/bytes";
 
 /** Cheap costs with the real shape; correctness of the KDF is the KAT's. */
 const FAST: Argon2idParams = customArgon2id(64, 1, 1);
@@ -252,6 +256,7 @@ describe("record validation at seal time", () => {
     ["an empty secret", { ...base, secret: new Uint8Array(0) }],
     ["a NaN timestamp", { ...base, createdAt: Number.NaN }],
     ["a negative timestamp", { ...base, retiredAt: -1 }],
+    ["a zero timestamp", { ...base, createdAt: 0 }],
     ["an unknown kind", { ...base, kind: "session" as never }],
   ] as const)("rejects %s with ParseError", async (_label, bad) => {
     await expect(seal([bad])).rejects.toBeInstanceOf(ParseError);
@@ -301,15 +306,24 @@ describe("vault robustness", () => {
   });
 
   it("round-trips generated records unchanged", async () => {
-    const record = fc.record({
-      id: fc.stringMatching(/^[0-9a-f]{8,64}$/),
-      kind: fc.constantFrom<"identity" | "encryption">("identity", "encryption"),
-      address: fc.constantFrom<string | null>(null, "johndoe@gmail.com", "a.b@example.com"),
-      createdAt: fc.integer({ min: 1, max: Number.MAX_SAFE_INTEGER }),
-      retiredAt: fc.constantFrom<number | null>(null, NOW),
-      burnAt: fc.constantFrom<number | null>(null, NOW + 1),
-      secret: fc.uint8Array({ minLength: 1, maxLength: 256 }),
-    });
+    // Burned records carry no secret (issue #11's tombstone invariant), so
+    // the generator pairs burnAt with an empty secret instead of letting
+    // fast-check invent the one combination sealVault must refuse.
+    const record = fc
+      .record({
+        id: fc.stringMatching(/^[0-9a-f]{8,64}$/),
+        kind: fc.constantFrom<"identity" | "encryption">("identity", "encryption"),
+        address: fc.constantFrom<string | null>(null, "johndoe@gmail.com", "a.b@example.com"),
+        createdAt: fc.integer({ min: 1, max: Number.MAX_SAFE_INTEGER }),
+        retiredAt: fc.constantFrom<number | null>(null, NOW),
+        burned: fc.boolean(),
+        secret: fc.uint8Array({ minLength: 1, maxLength: 256 }),
+      })
+      .map(({ burned, secret, ...rest }) => ({
+        ...rest,
+        burnAt: burned ? NOW + 1 : null,
+        secret: burned ? new Uint8Array(0) : secret,
+      }));
 
     await fc.assert(
       fc.asyncProperty(record, async (generated): Promise<void> => {
@@ -317,6 +331,91 @@ describe("vault robustness", () => {
         const opened = await openVault(blob, PASSPHRASE);
         expect(opened.records).toEqual([generated]);
       }),
+    );
+  });
+});
+
+describe("burned record tombstones (issue #11)", () => {
+  const BURNED: VaultRecord = {
+    id: "burned-key",
+    kind: "encryption",
+    address: null,
+    createdAt: NOW - 86_400_000,
+    retiredAt: NOW,
+    burnAt: NOW + 86_400_000,
+    secret: new Uint8Array(0),
+  };
+
+  it("round-trips a burned record as a tombstone with no secret", async () => {
+    const blob = await seal([BURNED]);
+    const opened = await openVault(blob, PASSPHRASE);
+    expect(opened.records[0]).toEqual(BURNED);
+    expect(opened.records[0]?.secret).toHaveLength(0);
+    // The burn time is preserved so the UI can say when it happened.
+    expect(opened.records[0]?.burnAt).toBe(BURNED.burnAt);
+  });
+
+  it("refuses to seal a burned record that still holds secret material", async () => {
+    // The burn invariant at the seal boundary: burnAt set means the secret
+    // must already be gone, or "burned" would be a lie the vault stores.
+    await expect(
+      seal([{ ...BURNED, secret: hexToBytes("cafebabe") }]),
+    ).rejects.toBeInstanceOf(ParseError);
+  });
+
+  it("rejects a blob from a writer that violates the tombstone invariant", async () => {
+    // sealVault cannot produce this blob, so it is forged: a structurally
+    // perfect header and a valid authentication tag — only someone holding
+    // the passphrase could make it — but a "burned" record that still
+    // carries a secret. open must refuse it at the record layer instead of
+    // handing back a destroyed key that still decrypts.
+    const params = customArgon2id(64, 1, 1);
+    const salt = new Uint8Array(VAULT_SALT_LENGTH).fill(0x77);
+    const nonce = new Uint8Array(VAULT_NONCE_LENGTH).fill(0x88);
+
+    const header = concatBytes(
+      VAULT_MAGIC,
+      Uint8Array.of(VAULT_VERSION, presetToId(params.preset)),
+      u32be(params.memoryKiB),
+      u32be(params.iterations),
+      Uint8Array.of(params.parallelism),
+      salt,
+      nonce,
+    );
+
+    // The record layout exactly as encodeRecord writes it (SPEC.md §5.1):
+    // idLen(2) id kind(1) addrLen(2) createdAt(8) retiredAt(8) burnAt(8)
+    // secretLen(4) secret. Timestamps are 64-bit big-endian milliseconds.
+    const id = new TextEncoder().encode("forged-key");
+    const timestamp = (value: number): Uint8Array =>
+      concatBytes(
+        u32be(Math.floor(value / 0x1_0000_0000)),
+        u32be(value % 0x1_0000_0000),
+      );
+    const record = concatBytes(
+      u16be(id.length),
+      id,
+      Uint8Array.of(1), // kind: encryption
+      u16be(0), // no address
+      timestamp(NOW - 1),
+      timestamp(NOW),
+      timestamp(NOW + 1),
+      u32be(4),
+      Uint8Array.of(0xca, 0xfe, 0xba, 0xbe), // secret present while burned
+    );
+
+    const key = await deriveVaultKeyAsync(PASSPHRASE, salt, params);
+    const forged = concatBytes(
+      header,
+      XCHACHA20_POLY1305.seal(key, nonce, header, concatBytes(u16be(1), record)),
+    );
+    key.fill(0);
+
+    // The header itself is well-formed — the forgery is only detectable
+    // after authentication, at the record layer.
+    expect(() => readVaultHeader(forged)).not.toThrow();
+    await expect(openVault(forged, PASSPHRASE)).rejects.toBeInstanceOf(
+      ParseError,
     );
   });
 });

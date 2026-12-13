@@ -134,3 +134,22 @@ export {
   type VaultRecord,
   type VaultRecordKind,
 } from "./vault.js";
+
+// Key retention lifecycle (SPEC.md §6; issue #11 — keep by default,
+// destruction is an explicit opt-in).
+export {
+  DEFAULT_RETENTION_POLICY,
+  MAX_AUTO_BURN_DAYS,
+  MIN_GRACE_PERIOD_DAYS,
+  activeRecords,
+  autoBurnAfter,
+  burnDueKeys,
+  burnRecord,
+  dueForBurn,
+  keepRetiredKeys,
+  retireRecord,
+  retiredKeyBurnDueAt,
+  retiredRecords,
+  usableRecords,
+  type RetentionPolicy,
+} from "./keystore.js";

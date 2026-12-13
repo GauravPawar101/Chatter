@@ -269,6 +269,10 @@ header := "GSKV"(4) | version(1) | presetId(1) | memoryKiB(4) | iterations(4)
   retirement, and burn timestamps, and the secret itself. The retention
   fields are what §6's keep-by-default policy is stored as: a rotated key is
   `retiredAt` set and `burnAt` null until the user explicitly destroys it.
+  A burned record keeps its timestamps as a tombstone — so the UI can say
+  "burned at T" — but its secret is gone, and `sealVault` refuses every
+  other combination (empty secret without `burnAt`, or `burnAt` with a
+  secret still present).
 - **Errors:** a malformed header or record is a `ParseError`; a wrong
   passphrase or a tampered blob is a `CryptoError`, deliberately the same
   error for both so the opener never becomes an oracle for which part of a
@@ -282,7 +286,7 @@ header := "GSKV"(4) | version(1) | presetId(1) | memoryKiB(4) | iterations(4)
 - **Keep (default):** after you rotate, the old encryption private key stays in the vault, encrypted under your passphrase, so mail already in flight — and mail you haven't read yet — still decrypts.
 - **Destroy (opt-in):** the user explicitly chooses auto-burn after N days or burns a retired key manually. Burn is irreversible.
 
-Grace period behavior: in-flight mail encrypted to the pre-rotation key must decrypt for the grace period regardless of mode (minimum 14 days).
+Grace period behavior: in-flight mail encrypted to the pre-rotation key must decrypt for the grace period regardless of mode (minimum 14 days). The floor is enforced in `packages/core`: an auto-burn delay below 14 days (or above 10 years) is rejected with `CryptoError`, not clamped — a destruction timer the user never chose must fail visibly, not quietly become a different one.
 
 **Search-index conflict:** if the local search index stores full bodies, old mail stays readable even after a key is burned. The settings UI says so when both are enabled, and **wipe index** is offered next to **burn keys**.
 
