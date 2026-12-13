@@ -4,7 +4,7 @@ Status: **skeleton (M0)** — disclosure process finalized before the first publ
 
 ## Reporting a vulnerability
 
-Please report security issues privately via [GitHub Security Advisories](https://github.com/GauravPawar101/gossip/security/advisories/new) rather than the public issue tracker.
+Please report security issues privately via [GitHub Security Advisories](https://github.com/GauravPawar101/Chatter/security/advisories/new) rather than the public issue tracker.
 
 Include:
 
