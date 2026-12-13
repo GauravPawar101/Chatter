@@ -91,11 +91,46 @@ function importKey(armored: string): void {
   gpg(["--import"], armored);
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   if (!gpgAvailable) return;
   home = mkdtempSync(join(tmpdir(), "gossip-gpg-"));
   // GnuPG insists on a private home directory.
   chmodSync(home, 0o700);
+
+  const version = gpg(["--version"]).split("\n")[0] ?? "unknown gpg";
+
+  // One deliberate round-trip before any assertion runs.
+  //
+  // On a cold runner, gpg-agent and the freshly created keybox are still
+  // coming up when the first secret-key operation arrives, and GnuPG reports
+  // that as `Bad secret key` rather than as a startup error. Without this,
+  // the first two tests below would be measuring agent startup instead of
+  // interoperability. If the round-trip genuinely cannot complete, the
+  // failure names the gpg version so the cause is visible rather than
+  // guessed at.
+  try {
+    const alice = await partyNamed("alice");
+    importKey(alice.keys.privateKey);
+    const ciphertext = await encrypt({
+      plaintext: "warm-up",
+      recipients: alice.publicKey,
+    });
+    gpg(["--decrypt"], ciphertext);
+    gpg(
+      [
+        "--trust-model",
+        "always",
+        "--recipient",
+        "alice@example.com",
+        "--armor",
+        "--encrypt",
+      ],
+      "warm-up from gpg",
+    );
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`gpg warm-up failed on ${version}: ${detail}`);
+  }
 });
 
 afterAll(() => {
