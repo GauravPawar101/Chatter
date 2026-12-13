@@ -6,7 +6,7 @@ Status: **skeleton (M0)**. Expanded and reviewed as milestones land; referenced 
 
 | Asset | Where it lives | Impact if compromised |
 | --- | --- | --- |
-| Identity private key (hybrid PQ) | Extension vault, encrypted at rest | Full impersonation of the user |
+| Identity private key (OpenPGP default; hybrid PQ opt-in) | Extension vault, encrypted at rest | Full impersonation of the user |
 | Encryption private keys (current + retired) | Extension vault, encrypted at rest | Reading all mail encrypted to those keys |
 | Passphrase | User's head | Unlocks the vault; Argon2id raises the cost of guessing it |
 | Decrypted plaintext | Background worker memory, extension iframe | Reading the user's mail |
@@ -23,8 +23,9 @@ Status: **skeleton (M0)**. Expanded and reviewed as milestones land; referenced 
 | Malicious contact | Sends crafted messages | Ciphertext is untrusted input: sign-then-encrypt + context binding + fail-closed verification |
 | Local attacker with disk access | Reads the profile directory | Vault is passphrase-encrypted; Argon2id + idle lock are the controls |
 | Local attacker with runtime access | Reads process memory, hooks the page | **Out of scope for full defense** (JS cannot reliably zero memory); mitigated by idle timeout, lock on close, panic wipe |
-| Future quantum adversary | Records traffic to decrypt later | Hybrid KEM + PQ signatures; classical-only contacts are opt-in and badged |
+| Future quantum adversary | Records traffic to decrypt later | Default OpenPGP mail is classical by design and says so; the hybrid KEM + PQ signature envelope is an opt-in format, and contacts who only have classical keys are badged **classical only** |
 | Malicious extension | Same-origin page access | Extension runs sandboxed iframes; no remote code, no eval |
+| Malicious contribution or dependency | Code or a package that exfiltrates keys, weakens a cipher, or adds a network call | **In scope and named:** `AGENTS.md` forbids obfuscation, dynamic code execution, telemetry, and any network request that is not Gmail itself; every change is gated on `typecheck`, `lint`, `vectors:check`, and `test`, and the dependency set is kept small, audited, and pinned by lockfile |
 
 ## Trust boundaries
 
@@ -51,7 +52,7 @@ vault (IndexedDB / storage, passphrase-encrypted)
 ## Guarantees (target)
 
 1. No plaintext of body or subject ever leaves the machine (M6: network inspection test).
-2. No servers, telemetry, or remote code — the extension makes no network requests beyond loading Gmail itself.
+2. No servers, telemetry, or remote code — the extension makes no network requests beyond loading Gmail itself (enforced by `AGENTS.md` and a lint-time scan for network and dynamic-code APIs).
 3. Sending is fail-closed: any unpinned recipient blocks the send by default.
 4. Sign-then-encrypt, key commitment, and context binding are always on.
 5. Retired private keys are kept by default and only destroyed on explicit user choice (SPEC.md §6).

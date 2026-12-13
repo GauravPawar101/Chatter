@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "Hybrid post-quantum encryption for Gmail — Manifest V3 extension, local-only, no servers",
+  "description": "Encrypted email for Gmail — OpenPGP by default, post-quantum opt-in. Manifest V3 extension, local-only, no servers",
   "license": "MIT",
   "packageManager": "pnpm@8.10.0",
   "engines": {

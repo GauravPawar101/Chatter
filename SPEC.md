@@ -1,18 +1,51 @@
 # Gossip — Specification
 
-Status: **M0 + M1 landed**. Sections are filled in and kept honest as milestones land.
+Status: **M0 + M1 landed, OpenPGP default engine landed**. Sections are filled in and kept honest as milestones land.
 
 ## 1. Product scope
 
-Gossip is a Manifest V3 extension (Chrome first, Firefox via WXT) that:
+Gossip is a Manifest V3 extension — **Chrome and Firefox first** — that:
 
-1. creates a hybrid post-quantum identity tied to a Gmail address;
+1. creates an identity tied to a Gmail address — a standard OpenPGP key by default, with hybrid post-quantum keys available as an opt-in format;
 2. encrypts outgoing mail to contacts who have pinned keys, and offers **Decrypt** / **Leave plain** in place on incoming mail;
 3. keeps everything local, with no servers, telemetry, or remote code.
+
+**Browser support.** v1 ships for **Chrome and Firefox**, built from one codebase (WXT) against the WebExtension API surface both implement. Edge, Brave, and other Chromium browsers are expected to work as a consequence of supporting Chrome and get verified at M9; **Safari is out of scope** for v1 (different distribution model, no MV3 service-worker parity). Two rules keep the browsers interchangeable:
+
+- **No browser-specific cryptography.** The same message must be byte-identical wherever it is written — the wire format never depends on which browser produced it.
+- **No browser-private APIs.** Anything used must be in both Chromium's and Firefox's WebExtension sets, or be feature-detected with a fail-closed path, never silently skipped.
 
 **Out of scope for v1:** attachments, non-Gmail providers, key directory server, mobile.
 
 ## 2. Cryptographic profile
+
+Gossip speaks **two formats**, and which one a message goes out in is a choice the user makes, not a property the extension imposes:
+
+- **OpenPGP — the default.** Standard RFC 4880 / RFC 9580 mail produced by `openpgp.js`: readable by gpg, Thunderbird, and every other OpenPGP client, and able to read the mail they write. It is the default because a format that cannot leave Gossip is also a format that cannot bring mail *into* Gossip.
+- **The Gossip envelope — opt-in.** Gossip's own suite-tagged wire format (§2.1–§2.4), which has room for the hybrid KEM and ML-DSA signature that OpenPGP does not carry. Post-quantum protection is therefore something a user turns on, per conversation, rather than something every message pays for in interoperability.
+
+Every algorithm below can be both **encrypted with and decrypted from** — nothing is offered that the engine cannot honour. Users choose per message or per profile, and the choice reaches the wire instead of being quietly replaced by whatever the library prefers.
+
+### OpenPGP default: the algorithm set
+
+| Component | Default | Also available |
+| --- | --- | --- |
+| Key type | Ed25519 + Curve25519 (legacy, gpg-compatible) | NIST P-256/384/521, Brainpool P-256, RSA-2048, RSA-4096; also Ed25519 + X25519 and Ed448 + X448 (modern, **not** readable by gpg 2.4) |
+| Symmetric cipher | AES-256 | AES-192, AES-128, Twofish, TripleDES, CAST5, Blowfish |
+| Hash | SHA-512 | SHA3-512, SHA-384, SHA-256, SHA3-256, SHA-224, SHA-1, RIPEMD-160, MD5 |
+| Compression | none | ZIP, zlib. bzip2 is *readable* but not writable — `openpgp.js` implements decompression only |
+| AEAD | off (SEIPD v1) | AES-256-OCB / GCM / EAX (SEIPD v2), opt-in |
+
+IDEA, Camellia-128/192/256, and ChaCha20-Poly1305 are **not** offered: the engine does not implement them, so a message that claims one fails closed with a clear error rather than being half-understood.
+
+Two defaults are chosen for interoperability rather than novelty, and both were verified against gpg 2.4.9:
+
+- **Legacy Curve25519 keys.** gpg 2.4 rejects the RFC 9580 algorithm numbers (27/25, 28/26), so `curve25519Legacy` is the default; the modern types are offered but marked non-interoperable in the UI rather than hidden.
+- **No AEAD by default.** `openpgp.js` writes AEAD as a version-6 session-key packet that gpg 2.4 refuses to parse. AEAD is a Gossip↔Gossip and modern-client option, and it is labelled as such.
+
+A Gossip key advertises the **whole** registry in its self-signature, because OpenPGP negotiates against the *recipient's* published preferences — a short default list would silently forbid Twofish, AES-192, or CAST5 for anyone sending to it. Conversely, a cipher a recipient has explicitly declined is refused **by name** rather than downgraded, because their client may not open the result.
+
+### Post-quantum suites (Gossip envelope, opt-in)
 
 Everything is selectable in settings, but each option is a named **suite** with a suite ID in the wire format. Users pick from vetted combinations, not individual primitives.
 
@@ -25,11 +58,11 @@ Everything is selectable in settings, but each option is a named **suite** with 
 | Passphrase KDF | Argon2id (balanced) | Fast, Strong, Paranoid, or custom memory/iterations |
 | Padding | 4 KB buckets | None, 1/16/64 KB buckets |
 
-**Always on, never configurable:** sign-then-encrypt, key commitment, context binding, fail-closed sending.
+**Always on, never configurable, in both formats:** sign-then-encrypt, key commitment, context binding, fail-closed sending. In the OpenPGP format the context binding rides in a non-critical signature notation (`gossip.context@openpgp.org`) — non-critical so gpg and Thunderbird, which ignore unknown notations, still accept the message; inside the signature's hashed subpackets so it cannot be stripped without invalidating it. Gossip is the party that enforces it.
 
 ### 2.1 Suite registry
 
-A suite is five component IDs: `kem | sig | aead | kdf | pad`. All five appear in
+The Gossip envelope's suite registry. A suite is five component IDs: `kem | sig | aead | kdf | pad`. All five appear in
 every envelope header, and the parser accepts only the six registered
 combinations — individual component IDs that are registered but combined in an
 unregistered way are rejected, which is what makes "the user picked a suite" a
@@ -131,11 +164,18 @@ key material is touched.
 
 ### 2.4 Implementation notes
 
-- **Library:** [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum)
+- **Library (envelope):** [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum)
   0.8.0 for ML-KEM, ML-DSA, and SLH-DSA; `@noble/ciphers` 2.5.0 for the AEADs;
   `@noble/curves` 2.5.0 for X25519/Ed25519; `@noble/hashes` 2.5.0 for SHA-2,
   SHA-3, HKDF, and HMAC. All are audited, dependency-free, and run unchanged in
   a service worker.
+- **Library (OpenPGP default):** `openpgp.js` 6.3.3. Its algorithm registries
+  were mapped empirically rather than from documentation — which is how IDEA,
+  Camellia, and ChaCha20-Poly1305 were found to be absent, and how the
+  version-6 AEAD packet that gpg 2.4 rejects was found at all. Rewriting a
+  key's advertised preferences requires re-signing the self-signature in place
+  (`packages/openpgp/src/preferences.ts`), because mutating it without
+  re-signing leaves the key failing its own verification.
 - **Hybrid KEM:** `ML-KEM + X25519` is composed with noble's `createKitchenSink`
   under the label `gossip-hybrid-v1`, which folds `ss0 || ss1 || ct || pk ||
   label` through HKDF-SHA-512 into one 32-byte shared secret. This is Gossip's
@@ -155,25 +195,31 @@ key material is touched.
 ```
 gossip/
   packages/core        crypto, wire format, keystore interfaces, tests (no DOM)
+  packages/openpgp     OpenPGP default-format engine: keygen, preferences, message API
   packages/extension   MV3 background, Gmail content scripts, sandboxed iframes, UI
-  packages/pgp-bridge  optional OpenPGP import module (lazy-loaded)
 ```
+
+`packages/openpgp` wraps `openpgp.js` behind the same fail-closed error contract as `@gossip/core` (`ParseError` / `CryptoError` / `VerificationError`) and is the only place Gossip's algorithm names become OpenPGP algorithm IDs. It has no DOM dependency and is exercised against a real `gpg` in CI.
 
 The background service worker holds unlocked keys. Content scripts never see key material; they pass ciphertext in and receive plaintext only inside the extension-owned iframe.
 
 ## 4. Importing existing keys
 
-PGP keys are RSA or elliptic-curve, so they are not post-quantum. Each import type has a limited role:
+OpenPGP is the default format, so a contact who has only a PGP key is the ordinary case, not an exception: encrypting to them is simply what Gossip does. What is *not* automatic is post-quantum protection for them — their key is RSA or elliptic-curve, so that mail is protected by the default OpenPGP profile and nothing more.
+
+Each import type has a limited role:
 
 | Import | What it can do | Post-quantum? |
 | --- | --- | --- |
 | Raw ML-KEM / ML-DSA keys (FIPS 203/204 format or seed) | Full use as your Gossip identity or subkeys | Yes |
 | X25519 / Ed25519 (raw, PKCS8, OpenSSH, age) | Classical half of the hybrid KEM or co-signature | Hybrid only |
-| Your own PGP private key | Cross-certifies your Gossip identity bundle, so contacts who already trust your PGP key can verify you | No |
-| A contact's PGP public key | Pinned as an extra identity anchor. It can verify their Gossip bundle if they cross-signed it. | No |
+| Your own PGP private key | Your default identity key, and cross-certifies your Gossip identity bundle so contacts who already trust it can verify you | No |
+| A contact's PGP public key | Pinned as an identity anchor and usable as a recipient straight away. It can verify their Gossip bundle if they cross-signed it. | No |
 | Gossip backup file | Full restore | Yes |
 
-By default, you can't encrypt to a PGP-only contact. A per-contact **allow classical fallback** toggle exists, off by default, with a permanent "not quantum-safe" badge when enabled. Importing a private key into a browser extension widens its exposure, so the UI recommends importing public keys and cross-signing with local tooling where possible.
+Post-quantum protection for a contact needs their **Gossip** bundle, and a per-contact **offer post-quantum** toggle decides whether Gossip keeps trying the envelope format with them. Where only their PGP key is known, the UI shows a permanent **classical only** badge on their mail rather than pretending the toggle changed anything.
+
+Importing a private key into a browser extension widens its exposure, so the UI recommends importing public keys and cross-signing with local tooling where possible.
 
 ## 5. Settings
 
@@ -181,10 +227,10 @@ Three presets (**Balanced** default, **Paranoid**, **Custom**) plus a searchable
 
 | Category | Examples (default in bold) |
 | --- | --- |
-| Cryptography | **Suite, AEAD, KDF, padding bucket, hybrid signatures on/off** |
+| Cryptography | **Format: OpenPGP (default) / Gossip envelope**, cipher **AES-256**, hash **SHA-512**, compression **none**, key type **Ed25519 + Curve25519 (legacy)**, AEAD **off**; envelope settings (suite, KDF, padding bucket, hybrid signatures) appear only when the envelope format is selected |
 | Keys and rotation | **Rotation interval 90 days**/30/180/manual, expiry reminder, rotate on key-change event |
 | Retired keys | **Kept (default)**, grace period 14 days, auto-burn after N days *(opt-in destruction — see §6)* |
-| Contacts and trust | **Auto-accept signed rotations on**, warn on unverified contacts, require verification before sending off, classical fallback off |
+| Contacts and trust | **Auto-accept signed rotations on**, warn on unverified contacts, require verification before sending off, offer post-quantum per contact **on where they have a Gossip bundle** (contacts with only a PGP key show a permanent **classical only** badge) |
 | Reading | **Banner per message**/auto-decrypt verified contacts/never auto, remember choice per thread |
 | Composing | **Encrypt by default for pinned contacts on, encrypt subject on**, signature on/off, block send on any unpinned recipient on |
 | Rendering | **Plain text** / Markdown subset, link handling (inert, confirm-click), no remote content (fixed) |
@@ -215,7 +261,7 @@ Gmail's DOM only exposes messages you open, so the index fills as you read mail.
 | M0 | Foundations | Repo, monorepo tooling, CI, license, THREAT_MODEL.md, SPEC.md skeleton | CI green on an empty build |
 | M1 | Core crypto | Hybrid KEM, signatures, AEAD, key commitment, padding, armor format, suites | NIST known-answer tests pass, round-trip and tamper tests pass, fuzzed parser |
 | M2 | Keystore and identity | Key generation, passphrase wrapping, rotation, retention modes, encrypted backup | Rotate, lock/unlock, and restore all tested |
-| M3 | Import | Raw PQ keys, X25519/Ed25519, PGP bridge, cross-certification | Each row of the import table has a test |
+| M3 | Import | Raw PQ keys, X25519/Ed25519, own PGP private key, contact PGP public keys, cross-certification | Each row of the import table has a test |
 | M4 | Contacts and TOFU | Invite format, key pinning, address canonicalization, fingerprint words and QR, key-change warnings | Rotation accepted silently only if identity-signed |
 | M5 | Reading | Gmail content script, banner, iframe renderer, per-contact auto-decrypt | Decrypts in place, signature badge correct |
 | M6 | Composing | Compose overlay, fail-closed send, no plaintext in Gmail drafts, multi-recipient plus self | Network inspection shows no plaintext leaves |
@@ -224,6 +270,8 @@ Gmail's DOM only exposes messages you open, so the index fills as you read mail.
 | M9 | Hardening and release | Independent review of the format, reproducible build, Chrome and Firefox packages, docs | No open high-severity findings |
 
 M1, M2, and M4 are the foundation. If they are right, the Gmail-facing milestones are mostly UI and DOM work — the part most likely to break over time.
+
+**Landed ahead of schedule:** the OpenPGP default-format engine (`packages/openpgp`) shipped as its own issue (#12) rather than waiting for M3, because M3's import work and the M5/M6 mail paths both stand on it. Its gate is the same four commands plus a real-`gpg` interoperability suite.
 
 ## 9. Main risks
 
