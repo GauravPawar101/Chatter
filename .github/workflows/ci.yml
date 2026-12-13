@@ -10,7 +10,17 @@ permissions:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    # Pinned, deliberately. `ubuntu-latest` (26.04) ships libgcrypt 1.12.0,
+    # which has an out-of-bounds read in ec_mod() that makes gpg-agent
+    # randomly refuse *imported* cv25519 secret keys with "Bad secret key"
+    # (Ubuntu bug #2174038, upstream GnuPG T8094, fixed in libgcrypt 1.12.1).
+    # It has been independently reproduced on a clean GitHub Actions
+    # ubuntu-latest runner. That failure is a broken platform, not a broken
+    # format, and the interop suite would be measuring the platform bug
+    # rather than Gossip's wire format. 24.04 ships libgcrypt 1.10.3, which
+    # is unaffected. Move back to ubuntu-latest once its libgcrypt is
+    # >= 1.12.1.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

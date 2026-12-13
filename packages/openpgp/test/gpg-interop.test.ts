@@ -9,6 +9,18 @@
  *
  * Every test uses a throwaway keyring: the developer's own trust database is
  * never touched, and nothing is written outside the temp directory.
+ *
+ * ## If you see `Bad secret key` here
+ *
+ * That message from a *decrypt* is almost never Gossip's format. libgcrypt
+ * 1.12.0 has an out-of-bounds read in `ec_mod()` that makes gpg-agent's
+ * `gcry_pk_testkey()` randomly reject valid **imported** cv25519 secret keys
+ * — Ubuntu bug #2174038 / GnuPG T8094, fixed in libgcrypt 1.12.1. It fires
+ * on heap layout, so it looks random, and it hits exactly this test file's
+ * shape (fresh GNUPGHOME, freshly imported key). CI pins ubuntu-24.04 for
+ * this reason; see `.github/workflows/ci.yml`. The warm-up in `beforeAll`
+ * prints the gpg *and* libgcrypt versions when it fails, so a report of
+ * this failure is self-identifying.
  */
 
 import { spawnSync } from "node:child_process";
@@ -97,17 +109,19 @@ beforeAll(async () => {
   // GnuPG insists on a private home directory.
   chmodSync(home, 0o700);
 
-  const version = gpg(["--version"]).split("\n")[0] ?? "unknown gpg";
+  // `gpg --version` prints gpg first and the libgcrypt it is linked against
+  // second — and the second line is the one that matters when a decrypt is
+  // refused, because the known cause of a refused imported cv25519 key is a
+  // libgcrypt bug, not an OpenPGP one (see the header note).
+  const lines = gpg(["--version"]).split("\n");
+  const version = `${lines[0] ?? "unknown gpg"} / ${lines[1] ?? "unknown libgcrypt"}`;
 
-  // One deliberate round-trip before any assertion runs.
-  //
-  // On a cold runner, gpg-agent and the freshly created keybox are still
-  // coming up when the first secret-key operation arrives, and GnuPG reports
-  // that as `Bad secret key` rather than as a startup error. Without this,
-  // the first two tests below would be measuring agent startup instead of
-  // interoperability. If the round-trip genuinely cannot complete, the
-  // failure names the gpg version so the cause is visible rather than
-  // guessed at.
+  // One deliberate round-trip before any assertion runs, so a platform
+  // problem surfaces here — with the gpg and libgcrypt versions attached —
+  // instead of as a confusing failure deep inside a test. The first
+  // secret-key operation on a fresh GNUPGHOME is the one that can be refused
+  // by the libgcrypt 1.12.0 bug described in the header note, and this is
+  // also what makes that class of failure self-identifying in CI logs.
   try {
     const alice = await partyNamed("alice");
     importKey(alice.keys.privateKey);

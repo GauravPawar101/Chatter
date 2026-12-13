@@ -78,8 +78,11 @@ pnpm test               # vitest
 Run all four, in this order, on every change. `pnpm test` is the whole suite
 (`packages/*/test/**/*.test.ts`), not just the package you touched.
 
-CI (`.github/workflows/ci.yml`) runs exactly these on `ubuntu-latest`. There
-are no other required checks, and none are optional.
+CI (`.github/workflows/ci.yml`) runs exactly these on `ubuntu-24.04` —
+pinned because `ubuntu-latest` currently ships a libgcrypt with a bug that
+randomly refuses imported Curve25519 keys (Ubuntu #2174038); the interop
+suite would be testing that bug instead of our format. There are no other
+required checks, and none are optional.
 
 ---
 
