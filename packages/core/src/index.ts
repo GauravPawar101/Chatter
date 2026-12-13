@@ -105,3 +105,13 @@ export {
   type Argon2idParams,
   type Argon2idPreset,
 } from "./passphrase.js";
+
+// Address canonicalization (SPEC.md §4) — the identity binding input.
+export {
+  MAX_ADDRESS_LENGTH,
+  MAX_LOCAL_PART_LENGTH,
+  addressBytes,
+  canonicalizeAddress,
+  isValidAddress,
+  normalizeAddress,
+} from "./address.js";
