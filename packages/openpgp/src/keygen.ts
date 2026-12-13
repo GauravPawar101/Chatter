@@ -1,5 +1,7 @@
 import { encryptKey, generateKey } from "openpgp";
 
+import { canonicalizeAddress } from "@gossip/core";
+
 import {
   DEFAULT_KEY_ALGORITHM,
   type KeyAlgorithm,
@@ -10,7 +12,13 @@ import { installFullPreferences } from "./preferences.js";
 export interface GenerateKeyOptions {
   /** Primary user ID name, e.g. `"Ada"`. */
   name: string;
-  /** Primary user ID email, e.g. `"ada@example.com"`. */
+  /**
+   * Primary user ID email, e.g. `"ada@example.com"`.
+   *
+   * Validated and canonicalized (SPEC.md §4.1): the user ID written into
+   * the key carries the *canonical* address, so every spelling of one
+   * mailbox produces the same binding and a contact's pin cannot miss it.
+   */
   email: string;
   /**
    * Key algorithm. Defaults to {@link DEFAULT_KEY_ALGORITHM}
@@ -32,6 +40,13 @@ export interface GenerateKeyOptions {
 export interface GossipKeyPair {
   /** The algorithm actually used. */
   readonly algorithm: KeyAlgorithm;
+  /**
+   * The canonical address this identity is bound to (SPEC.md §4.1).
+   *
+   * This — not the spelling the caller typed — is the binding input for
+   * pins, commitments, and `addressBytes`.
+   */
+  readonly address: string;
   /** Primary key fingerprint (lowercase hex, as openpgp.js reports it). */
   readonly fingerprint: string;
   /** Primary key ID (lowercase hex). */
@@ -80,23 +95,31 @@ function keySpec(
 /**
  * Generate a Gossip identity key.
  *
- * Two things happen that a plain `generateKey()` does not do: the
- * self-signature advertises the full algorithm registry
+ * Three things happen that a plain `generateKey()` does not do: the address
+ * is canonicalized and is what the user ID is built from, so the identity is
+ * bound to the canonical mailbox rather than to a spelling (SPEC.md §4.1);
+ * the self-signature advertises the full algorithm registry
  * ({@link installFullPreferences}), so a recipient of this key can be sent
  * whatever the user picked rather than only the library's short default list;
- * and the key type defaults to the interoperable `curve25519Legacy` so gpg and
- * Thunderbird can read it.
+ * and the key type defaults to the interoperable `curve25519Legacy` so gpg
+ * and Thunderbird can read it.
  *
  * @param options - identity and algorithm choices.
  * @returns the key pair in both object and armored form.
+ * @throws {ParseError} If the address cannot be canonicalized.
  */
 export async function generateIdentityKey(
   options: GenerateKeyOptions,
 ): Promise<GossipKeyPair> {
   const algorithm = options.algorithm ?? DEFAULT_KEY_ALGORITHM;
   const comment = options.comment ?? "Gossip";
+  // The binding cannot be bypassed by an un-canonical spelling: whatever
+  // the caller typed, the user ID a contact pins is the canonical address
+  // (SPEC.md §4.1). An address that cannot be canonicalized fails here,
+  // before a key exists.
+  const address = canonicalizeAddress(options.email);
   const keyPair = await generateKey({
-    userIDs: [{ name: options.name, email: options.email, comment }],
+    userIDs: [{ name: options.name, email: address, comment }],
     format: "object",
     ...keySpec(algorithm),
   });
@@ -116,6 +139,7 @@ export async function generateIdentityKey(
 
   return {
     algorithm,
+    address,
     fingerprint: keyPair.publicKey.getFingerprint(),
     keyID: keyPair.publicKey.getKeyID().toHex(),
     publicKey: keyPair.publicKey.armor(),

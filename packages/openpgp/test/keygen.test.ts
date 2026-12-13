@@ -21,11 +21,13 @@ import {
   COMPRESSION_ALGORITHMS,
   HASH_ALGORITHMS,
   KEY_ALGORITHMS,
+  ParseError,
   SYMMETRIC_ALGORITHMS,
   advertisedFeatures,
   compressionId,
   decrypt,
   encrypt,
+  generateIdentityKey,
   hashId,
   symmetricId,
 } from "../src/index";
@@ -143,5 +145,63 @@ describe("generateIdentityKey", () => {
       enums.aead.gcm,
       enums.aead.eax,
     ]);
+  });
+});
+
+describe("address binding (SPEC.md §4.1)", () => {
+  it("writes the canonical address into the key, whatever spelling was given", async () => {
+    const generated = await generateIdentityKey({
+      name: "John",
+      email: "John.Doe+news@GoogleMail.com",
+    });
+    expect(generated.address).toBe("johndoe@gmail.com");
+
+    // Re-read from the wire: what a contact pins is the user ID inside the
+    // armored key, not the string the caller passed in or an in-memory
+    // object we could have mutated.
+    const parsed = await readPublic(generated.publicKey);
+    expect(parsed.users[0]?.userID?.email).toBe("johndoe@gmail.com");
+  });
+
+  it("leaves a non-Gmail address exactly as typed", async () => {
+    // Workspace and every other provider treat dots as significant; the
+    // binding must not silently merge mailboxes there.
+    const generated = await generateIdentityKey({
+      name: "Ada",
+      email: "first.last@example.com",
+    });
+    expect(generated.address).toBe("first.last@example.com");
+    const parsed = await readPublic(generated.publicKey);
+    expect(parsed.users[0]?.userID?.email).toBe("first.last@example.com");
+  });
+
+  it("gives every spelling of one mailbox the same binding", async () => {
+    const spellings = [
+      "johndoe@gmail.com",
+      "John.Doe@gmail.com",
+      "john.doe+newsletter@GMAIL.COM",
+      "johndoe@googlemail.com",
+    ];
+    const addresses: string[] = [];
+    for (const email of spellings) {
+      const generated = await generateIdentityKey({ name: "Same", email });
+      addresses.push(generated.address);
+    }
+    expect(new Set(addresses).size).toBe(1);
+    expect(addresses[0]).toBe("johndoe@gmail.com");
+  });
+
+  it("refuses an address it cannot bind, before a key exists", async () => {
+    for (const email of [
+      "not an address",
+      "johndoe",
+      "@gmail.com",
+      "a@b@gmail.com",
+      "jöhn@gmail.com",
+    ]) {
+      await expect(
+        generateIdentityKey({ name: "Bad", email }),
+      ).rejects.toBeInstanceOf(ParseError);
+    }
   });
 });

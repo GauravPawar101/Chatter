@@ -221,6 +221,30 @@ Post-quantum protection for a contact needs their **Gossip** bundle, and a per-c
 
 Importing a private key into a browser extension widens its exposure, so the UI recommends importing public keys and cross-signing with local tooling where possible.
 
+### 4.1 Address canonicalization — the identity binding
+
+An identity is tied to one *canonical* address, and every spelling of the
+mailbox must produce that same canonical form — otherwise a contact who pins
+`John.Doe@gmail.com` never recognizes `johndoe@gmail.com`, and the pin fails
+open at exactly the wrong moment:
+
+- **Normalize first:** trim, then case-fold the whole address.
+- **Gmail rules, `gmail.com` and `googlemail.com` only:** discard everything
+  from the first `+` (the sub-address tag — including any dots inside it),
+  then remove the remaining dots from the local part, and treat
+  `googlemail.com` as `gmail.com`.
+- **Any other domain is left alone.** Google Workspace and every other
+  provider treat dots as significant; applying the Gmail rule there would
+  merge two different mailboxes into one identity, which is the dangerous
+  direction of error.
+- **Invalid input is rejected (`ParseError`), never repaired.** RFC 5321
+  syntax and length limits apply as written.
+
+Key generation binds this way: `generateIdentityKey` canonicalizes the
+address it is given and writes the canonical form into the key's user ID, so
+the binding cannot be bypassed by an un-canonical spelling. The same
+canonical form is the input to `addressBytes` for pins and commitments.
+
 ## 5. Settings
 
 Three presets (**Balanced** default, **Paranoid**, **Custom**) plus a searchable settings page. Anything that weakens security sits under **Advanced** with a warning. A settings export/import lets you move a profile between machines.
