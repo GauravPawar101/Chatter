@@ -54,6 +54,7 @@ import {
   type Argon2idParams,
 } from "./passphrase.js";
 import { systemRandom } from "./random.js";
+import { wipedVaultAt } from "./wipe.js";
 
 /** Container magic: `GSKV`. */
 export const VAULT_MAGIC = Uint8Array.of(0x47, 0x53, 0x4b, 0x56);
@@ -417,6 +418,14 @@ export async function openVault(
   blob: Uint8Array,
   passphrase: string,
 ): Promise<OpenedVault> {
+  // Checked first so a wiped vault fails with the restore hint instead of
+  // "bad magic" — there is deliberately nothing to derive from here.
+  const wipedAt = wipedVaultAt(blob);
+  if (wipedAt !== null) {
+    throw new ParseError(
+      `vault has been wiped (at ${wipedAt}); restore from a backup file to continue`,
+    );
+  }
   const header = readVaultHeader(blob);
   const key = await deriveVaultKeyAsync(passphrase, header.salt, header.params);
 

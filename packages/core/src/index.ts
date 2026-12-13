@@ -203,3 +203,12 @@ export {
   restoreBackup,
   type BackupOptions,
 } from "./backup.js";
+
+// Panic wipe (SPEC.md §5 "Lock and storage", §5.1).
+export {
+  WIPED_LENGTH,
+  WIPED_MAGIC,
+  WIPED_VERSION,
+  panicWipe,
+  wipedVaultAt,
+} from "./wipe.js";

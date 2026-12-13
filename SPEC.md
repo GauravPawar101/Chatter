@@ -291,6 +291,12 @@ header := "GSKV"(4) | version(1) | presetId(1) | memoryKiB(4) | iterations(4)
   passphrase; there is no other recovery path (THREAT_MODEL). A malformed
   document, a non-vault body, or hostile KDF parameters fail as
   `ParseError` *before* any derivation runs.
+- **Panic wipe:** overwriting storage with a fixed 13-byte marker (`GSWP`,
+  version, time) destroys the ciphertext that held every key and needs no
+  passphrase — panic means there may be no time to type one. The marker is
+  structurally incapable of carrying key material, `openVault` refuses it
+  with a `ParseError` pointing at the backup path, and a half-written
+  marker fails loudly rather than reading as "not wiped".
 
 ## 6. Rotation and old private keys
 
