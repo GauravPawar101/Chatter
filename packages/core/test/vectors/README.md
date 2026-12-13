@@ -25,6 +25,7 @@ forces any change to the fixture to be a deliberate edit of two files.
 | `aesGcm256` | NIST CAVP `gcmEncryptExtIV256.rsp` / `gcmDecrypt256.rsp` (SP 800-38D) | Public domain (US Government work) |
 | `aesGcmSiv256` | RFC 8452 Appendix C.2 | IETF Trust (BSD-style, RFC 5378 §4) |
 | `xchacha20Poly1305` | `draft-irtf-cfrg-xchacha` Appendix A.1 | IETF Trust (BSD-style, RFC 5378 §4) |
+| `argon2id` | RFC 9106 §5.3 (Argon2id test vector) | IETF Trust (BSD-style, RFC 5378 §4) |
 
 ACVP vectors live at
 `https://github.com/usnistgov/ACVP-Server/tree/master/gen-val/json-files`.
@@ -55,6 +56,7 @@ cp /tmp/gcm/gcmEncryptExtIV256.rsp /tmp/gcm/gcmDecrypt256.rsp raw/
 
 curl -fsSL https://www.rfc-editor.org/rfc/rfc8452.txt -o rfc/rfc8452.txt
 curl -fsSL https://www.ietf.org/archive/id/draft-irtf-cfrg-xchacha-03.txt -o rfc/xchacha-draft.txt
+curl -fsSL https://www.rfc-editor.org/rfc/rfc9106.txt -o rfc/rfc9106.txt
 
 node ../../../../scripts/build-kat.mjs   # or, from the repo root: pnpm vectors
 ```

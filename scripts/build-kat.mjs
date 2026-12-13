@@ -508,6 +508,81 @@ function buildXChaCha() {
   ];
 }
 
+// --------------------------------------------------------- RFC 9106 Argon2
+
+/**
+ * RFC 9106 §5.3 — the Argon2id test vector.
+ *
+ * The section prints one vector with its inputs and final tag; the interim
+ * block dumps between them are ignored. Everything needed to re-run the
+ * derivation is extracted: version, cost parameters, password, salt, secret,
+ * associated data, and the expected tag.
+ */
+function buildArgon2id() {
+  const text = fs.readFileSync(path.join(RFC, "rfc9106.txt"), "utf8");
+  // Anchored to column 0: the table of contents carries the same "5.3.
+  // Argon2id Test Vectors" string, indented, and matching that would slice
+  // out the TOC instead of the section.
+  const heading = /^5\.3\.\s+Argon2id Test Vectors$/m.exec(text);
+  if (heading === null) throw new Error("RFC 9106 section 5.3 not found");
+  const start = heading.index;
+  const end = text.indexOf("6.  IANA Considerations", start);
+  if (end < 0) throw new Error("RFC 9106 section 6 not found after 5.3");
+  const section = text.slice(start, end);
+
+  // A field's value runs from its label to the next label; the continuation
+  // lines under it are bare hex pairs, so stripping everything that is not a
+  // hex digit leaves exactly the bytes. The lookahead accepts both label
+  // shapes in this RFC: `Salt[16]:` and `Pre-hashing digest:`.
+  const field = (label, next) => {
+    const match = section.match(
+      new RegExp(`${label}\\[\\d+\\]:([\\s\\S]*?)(?=\\n\\s*${next}[\\[:])`),
+    );
+    if (match === null) throw new Error(`RFC 9106 §5.3 has no ${label} field`);
+    return match[1].replace(/[^0-9a-f]/gi, "");
+  };
+  const scalar = (pattern) => {
+    const match = section.match(new RegExp(pattern));
+    if (match === null) throw new Error(`RFC 9106 §5.3 missing ${pattern}`);
+    return Number(match[1]);
+  };
+  const tagMatch = section.match(/Tag:([\s\S]*?)\n\s*\n/);
+  if (tagMatch === null) throw new Error("RFC 9106 §5.3 has no Tag");
+  const tag = tagMatch[1].replace(/[^0-9a-f]/gi, "");
+
+  const vector = {
+    version: scalar("version number\\s*(\\d+)"),
+    memoryKiB: scalar("Memory:\\s*(\\d+)\\s*KiB"),
+    iterations: scalar("Passes:\\s*(\\d+)"),
+    parallelism: scalar("Parallelism:\\s*(\\d+)\\s*lanes"),
+    dkLen: scalar("Tag length:\\s*(\\d+)\\s*bytes"),
+    password: field("Password", "Salt"),
+    salt: field("Salt", "Secret"),
+    secret: field("Secret", "Associated data"),
+    ad: field("Associated data", "Pre-hashing digest"),
+    tag,
+  };
+
+  // The vector is only useful if it is complete: a truncated hex field would
+  // otherwise produce a wrong-but-plausible answer at test time.
+  const expectedLengths = [
+    ["password", 32],
+    ["salt", 16],
+    ["secret", 8],
+    ["ad", 12],
+    ["tag", 32],
+  ];
+  for (const [name, bytes] of expectedLengths) {
+    if (vector[name].length !== bytes * 2) {
+      throw new Error(
+        `RFC 9106 §5.3 ${name} is ${vector[name].length / 2} bytes, expected ${bytes}`,
+      );
+    }
+  }
+
+  return { rfc9106: [vector] };
+}
+
 // ----------------------------------------------------------------- main
 
 function build() {
@@ -524,6 +599,7 @@ function build() {
     aesGcm256: buildAesGcm(),
     aesGcmSiv256: buildAesGcmSiv(),
     xchacha20Poly1305: buildXChaCha(),
+    argon2id: buildArgon2id(),
   };
 }
 
@@ -554,7 +630,8 @@ function summarize(serialised) {
     `  mlKem=${size(counts.mlKem)} mlDsa=${size(counts.mlDsa)} ` +
     `hkdf=${size(counts.hkdf)} sha=${size(counts.sha)} ` +
     `gcm=${size(counts.aesGcm256)} gcmSiv=${counts.aesGcmSiv256.length} ` +
-    `xchacha=${counts.xchacha20Poly1305.length}`
+    `xchacha=${counts.xchacha20Poly1305.length} ` +
+    `argon2id=${size(counts.argon2id)}`
   );
 }
 

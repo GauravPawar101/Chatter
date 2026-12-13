@@ -86,3 +86,22 @@ export {
   u32be,
 } from "./bytes.js";
 export { systemRandom, type RandomSource } from "./random.js";
+
+// Passphrase KDF (SPEC.md §5, §6) — the vault is sealed under this.
+export {
+  ARGON2ID_PRESETS,
+  DEFAULT_ARGON2ID_PRESET,
+  MAX_MEMORY_KIB,
+  VAULT_KEY_LENGTH,
+  VAULT_SALT_LENGTH,
+  argon2idPreset,
+  customArgon2id,
+  deriveVaultKey,
+  deriveVaultKeyAsync,
+  presetFromId,
+  presetToId,
+  validateArgon2id,
+  type Argon2idInputs,
+  type Argon2idParams,
+  type Argon2idPreset,
+} from "./passphrase.js";
