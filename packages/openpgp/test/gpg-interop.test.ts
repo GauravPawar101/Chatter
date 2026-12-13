@@ -129,7 +129,7 @@ beforeAll(async () => {
     );
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(`gpg warm-up failed on ${version}: ${detail}`);
+    throw new Error(`gpg warm-up failed on ${version}: ${detail}`, { cause });
   }
 });
 
