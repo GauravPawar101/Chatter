@@ -1,6 +1,6 @@
 # Gossip
 
-**Encrypted email for Gmail.** A Manifest V3 browser extension (Chrome first, Firefox via WXT) that:
+**Encrypted email for Gmail.** A Manifest V3 browser extension — **Chrome and Firefox first**, from one codebase (WXT) — that:
 
 - creates an identity tied to a Gmail address — a standard **OpenPGP** key by default, with hybrid **post-quantum** keys available as an opt-in format,
 - encrypts outgoing mail to contacts who have pinned keys, and offers **Decrypt** / **Leave plain** in place on incoming mail,
