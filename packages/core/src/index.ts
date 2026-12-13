@@ -91,6 +91,7 @@ export { systemRandom, type RandomSource } from "./random.js";
 export {
   ARGON2ID_PRESETS,
   DEFAULT_ARGON2ID_PRESET,
+  MAX_ITERATIONS,
   MAX_MEMORY_KIB,
   VAULT_KEY_LENGTH,
   VAULT_SALT_LENGTH,
@@ -115,3 +116,21 @@ export {
   isValidAddress,
   normalizeAddress,
 } from "./address.js";
+
+// Encrypted-at-rest vault (SPEC.md §5 "Lock and storage", §6).
+export {
+  MAX_RECORD_ID_LENGTH,
+  MAX_SECRET_LENGTH,
+  MAX_VAULT_RECORDS,
+  VAULT_HEADER_LENGTH,
+  VAULT_MAGIC,
+  VAULT_NONCE_LENGTH,
+  VAULT_VERSION,
+  openVault,
+  readVaultHeader,
+  sealVault,
+  type OpenedVault,
+  type VaultHeader,
+  type VaultRecord,
+  type VaultRecordKind,
+} from "./vault.js";

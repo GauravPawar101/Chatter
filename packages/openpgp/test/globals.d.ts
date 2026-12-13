@@ -14,7 +14,10 @@ declare const TextEncoder: {
 };
 
 declare const TextDecoder: {
-  new (): {
+  new (
+    label?: string,
+    options?: { fatal?: boolean },
+  ): {
     decode(input?: Uint8Array): string;
   };
 };

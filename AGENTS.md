@@ -103,7 +103,8 @@ gossip/
 - `packages/core` runs in a service worker, in an iframe, and under Node in CI.
   It declares `"lib": ["ES2022"]` and `"types": []` on purpose: it must not
   reach for `window`, `document`, or `node:*`. Text encoding is the single
-  exception and is declared in `test/globals.d.ts` / `src/globals.d.ts`.
+  exception and is declared in `src/globals.d.ts` (sources and tests compile
+  as one program, so one declaration serves both).
 - `packages/openpgp` wraps `openpgp.js` behind the same error contract and is
   the only place Gossip's algorithm names become OpenPGP algorithm IDs.
 - `packages/core/test/vectors/kat.json` (+ `.sha256`) are **generated

@@ -239,6 +239,42 @@ Three presets (**Balanced** default, **Paranoid**, **Custom**) plus a searchable
 | Appearance | **Banner style, theme, shortcuts, language** |
 | Privacy | **Zero logging (default)**, local-only debug logs that never contain plaintext |
 
+### 5.1 The key vault
+
+Every private key Gossip holds lives in one encrypted-at-rest blob, sealed
+under a key derived from the user's passphrase. The blob layout is:
+
+```
+vault := header | ciphertext+tag
+header := "GSKV"(4) | version(1) | presetId(1) | memoryKiB(4) | iterations(4)
+        | parallelism(1) | salt(16) | nonce(24)
+```
+
+- **KDF:** Argon2id with the parameters *recorded in the header*, sealed with
+  XChaCha20-Poly1305 under a fresh random salt and nonce per seal. The
+  header is bound as the AEAD's associated data, so it is authenticated even
+  though it is clear.
+- **Why the header is clear:** a vault sealed under Paranoid still opens
+  after the user switches to Fast, because the opener reads the cost from the
+  blob instead of assuming the current setting. Because the header is bound
+  (twice over — as associated data, and through the key derivation itself),
+  editing it to downgrade the cost fails to open rather than succeeding more
+  cheaply.
+- **Bounded work:** opening a blob derives with whatever the header claims,
+  so the parser enforces the KDF bounds (`memoryKiB ≤ 1 GiB`,
+  `iterations ≤ 64`, `parallelism 1..255`) *before* any derivation runs. An
+  imported backup cannot demand unbounded work.
+- **Records** carry an id, a kind (`identity` / `encryption`), an optional
+  canonical address (SPEC §4 — the identity binding input), creation,
+  retirement, and burn timestamps, and the secret itself. The retention
+  fields are what §6's keep-by-default policy is stored as: a rotated key is
+  `retiredAt` set and `burnAt` null until the user explicitly destroys it.
+- **Errors:** a malformed header or record is a `ParseError`; a wrong
+  passphrase or a tampered blob is a `CryptoError`, deliberately the same
+  error for both so the opener never becomes an oracle for which part of a
+  blob an attacker got right. Records are decoded only after the
+  authentication tag passes.
+
 ## 6. Rotation and old private keys
 
 **Private keys are kept by default; destruction is an explicit user choice** (issue #11).

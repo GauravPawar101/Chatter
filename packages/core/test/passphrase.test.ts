@@ -151,6 +151,7 @@ describe("custom cost parameters", () => {
     ["zero parallelism", { memoryKiB: 64, iterations: 1, parallelism: 0 }],
     ["parallelism above 255", { memoryKiB: 64, iterations: 1, parallelism: 256 }],
     ["negative memory", { memoryKiB: -64, iterations: 1, parallelism: 1 }],
+    ["iterations above the parse cap", { memoryKiB: 64, iterations: 65, parallelism: 1 }],
   ] as const)("rejects %s", (_label, bad) => {
     expect(() =>
       customArgon2id(bad.memoryKiB, bad.iterations, bad.parallelism),

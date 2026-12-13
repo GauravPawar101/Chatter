@@ -110,6 +110,18 @@ const ARGON2ID_VERSION = 0x13;
 export const MAX_MEMORY_KIB = 1024 * 1024;
 
 /**
+ * Upper bound on `iterations`.
+ *
+ * The cost parameters travel *in the vault header*, so opening a blob means
+ * deriving with whatever the header claims — including a header written by
+ * someone else, as in an imported backup. Memory is bounded by
+ * {@link MAX_MEMORY_KIB}; this bounds time. 64 passes is far beyond any
+ * legitimate preset (the strongest is 4) while still holding a hostile header
+ * to a bounded, minutes-scale amount of work instead of an unbounded hang.
+ */
+export const MAX_ITERATIONS = 64;
+
+/**
  * Build custom cost parameters.
  *
  * @throws {CryptoError} If any value is outside the range Argon2id allows.
@@ -142,8 +154,10 @@ export function validateArgon2id(params: Argon2idParams): void {
       `Argon2id memory ${memoryKiB} KiB exceeds the ${MAX_MEMORY_KIB} KiB maximum`,
     );
   }
-  if (!Number.isSafeInteger(iterations) || iterations < 1) {
-    throw new CryptoError(`Argon2id iterations must be a positive integer, got ${iterations}`);
+  if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > MAX_ITERATIONS) {
+    throw new CryptoError(
+      `Argon2id iterations must be an integer in 1..${MAX_ITERATIONS}, got ${iterations}`,
+    );
   }
   if (!Number.isSafeInteger(parallelism) || parallelism < 1 || parallelism > 255) {
     throw new CryptoError(

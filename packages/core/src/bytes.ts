@@ -70,6 +70,12 @@ export class Reader {
     return view[0]!;
   }
 
+  /** Consume a big-endian 16-bit unsigned integer. */
+  u16(label: string): number {
+    const view = this.take(2, label);
+    return ((view[0]! << 8) | view[1]!) >>> 0;
+  }
+
   /** Consume one big-endian 32-bit unsigned integer. */
   u32(label: string): number {
     const view = this.take(4, label);
