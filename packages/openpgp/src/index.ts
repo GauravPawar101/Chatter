@@ -67,10 +67,14 @@ export {
   type GossipKeyPair,
 } from "./keygen.js";
 
-// Importing the user's own PGP private key (SPEC.md §4.4).
+// Importing the user's own PGP private key (SPEC.md §4.4) and a contact's
+// public key (SPEC.md §4.5).
 export {
+  importContactKey,
   importIdentityKey,
+  type ImportContactOptions,
   type ImportIdentityOptions,
+  type ImportedContactKey,
   type ImportedIdentity,
 } from "./keyimport.js";
 

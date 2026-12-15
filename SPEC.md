@@ -399,6 +399,36 @@ not usable as a general signing oracle through it.
 Cross-certification is local and explicit: nothing is published, nothing is
 automatic, and the contact's decision stays theirs.
 
+### 4.5 A contact's PGP public key — the identity anchor
+
+The fourth row of the table takes a contact's **public** key and pins it as
+their identity anchor. A contact who has only a PGP key is the ordinary
+case in Gossip (§4), so this import is deliberately the thin one: the key
+goes in exactly as it arrived, and is usable as a recipient straight away —
+no conversion, no bundle required, no post-quantum claim made on their
+behalf. What the import guarantees is that the anchor *is* an anchor:
+
+- **Public only.** A private block is `ParseError` naming what it is —
+  the mistake this catches is a user pasting their own secret key into a
+  contact field.
+- **Alive.** A revoked or expired key is refused, through the same check
+  the identity import (§4.4) runs: mail encrypted to a dead key is mail
+  nobody can read. A key whose self-signatures cannot be validated at all
+  is `ParseError` too, never a bare library error.
+- **Bound to the address.** The pin is the pair *(canonical address, key)*,
+  and the key must already carry a user ID for exactly that address —
+  matched through the same canonicalization as §4.1, with the same
+  "here is what it does carry" refusal as §4.4. A key that does not claim
+  the mailbox cannot be pinned to it: an anchor that disagrees with the
+  address it anchors is the mismatch the pin exists to prevent.
+
+Verifying whether the contact cross-signed their Gossip bundle is the
+§4.4 cross-certification check, and it answers a **boolean**: `true` only
+for the exact statement signed by that exact key with the cross-
+certification notation, `false` for every "no". Not being cross-signed is
+an answer the UI acts on (the permanent **classical only** badge, §4), not
+an error, and it never blocks using the key as a recipient.
+
 ## 5. Settings
 
 Three presets (**Balanced** default, **Paranoid**, **Custom**) plus a searchable settings page. Anything that weakens security sits under **Advanced** with a warning. A settings export/import lets you move a profile between machines.

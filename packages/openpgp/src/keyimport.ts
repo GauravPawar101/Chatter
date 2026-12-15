@@ -1,10 +1,18 @@
 /**
- * Importing the user's own PGP private key (SPEC.md §4.4; import table row 3).
+ * Importing PGP keys: the user's own private key (SPEC.md §4.4; import
+ * table row 3) and a contact's public key (SPEC.md §4.5; row 4).
  *
- * A key the user already trusts elsewhere becomes their default Gossip
- * identity — which means this import has to be stricter than a parser, not
- * looser than one. Five gates stand between the armored blob and the
- * keystore, in this order, because each one is cheaper than the next:
+ * Both imports share the same spine — parse, prove the key is alive, prove
+ * it carries the canonical address — because both keys become an identity
+ * anchor, and a pin that does not match the key it pins is the failure
+ * mode §4.1 exists to prevent. They part ways on which block is acceptable
+ * (private for yours, public for theirs) and on what happens next (your
+ * key is rewritten and unsealed; a contact's is returned as-is, ready to
+ * encrypt to).
+ *
+ * Your own key's import has to be stricter than a parser, not looser than
+ * one. Five gates stand between the armored blob and the keystore, in this
+ * order, because each one is cheaper than the next:
  *
  * 1. **It parses, and it is private.** Malformed armor is `ParseError`; a
  *    *public* key gets its own message, because "paste your key here" is
@@ -32,7 +40,7 @@
  * scheme layered into the import.
  */
 
-import { readKey, decryptKey, type Key, type PrivateKey } from "openpgp";
+import { readKey, decryptKey, type Key, type PrivateKey, type PublicKey } from "openpgp";
 
 import { CryptoError, ParseError, canonicalizeAddress } from "@gossip/core";
 
@@ -119,6 +127,83 @@ export async function readPrivateArmoredKey(armoredKey: string): Promise<Private
 }
 
 /**
+ * Parse an armored key and require it to be *public*.
+ *
+ * The mirror of {@link readPrivateArmoredKey} for a contact's key: a
+ * private block pasted into the contact field is refused with a message
+ * that says which one it is, so a user who grabs their own secret key by
+ * mistake finds out here rather than at the moment it is needed.
+ *
+ * @throws {ParseError} If the input is not a non-empty string, does not
+ *   parse, or is a private key.
+ */
+export async function readPublicArmoredKey(armoredKey: string): Promise<PublicKey> {
+  if (typeof armoredKey !== "string" || armoredKey.length === 0) {
+    throw new ParseError("gossip/openpgp: the armored key must be a non-empty string");
+  }
+  let key: Key;
+  try {
+    key = await readKey({ armoredKey });
+  } catch (cause) {
+    throw keyParseError(cause);
+  }
+  if (key.isPrivate()) {
+    throw new ParseError(
+      "gossip/openpgp: this is a private key; a contact import takes the public " +
+        "block (SPEC.md §4.5)",
+    );
+  }
+  return key.toPublic();
+}
+
+/**
+ * Require the key to still be usable: not revoked, not expired, and able
+ * to prove itself with a valid self-signature.
+ *
+ * Reads only public material, so it runs before any passphrase work in
+ * either import. A failure *inside* these checks — a key so broken the
+ * library cannot even answer — is `ParseError` like the rest of the input
+ * problems, never a bare `Error`.
+ *
+ * @param key - the parsed key to check.
+ * @param purpose - what the key is being imported as, article included
+ *   ("an identity" or "a contact key"), so the refusal names the import
+ *   it blocks.
+ * @throws {ParseError} If the key is revoked, expired, has no valid
+ *   self-signature, or cannot be checked at all.
+ */
+async function requireAliveKey(key: Key, purpose: string): Promise<void> {
+  let revoked: boolean;
+  let expiry: Date | number | null;
+  try {
+    revoked = await key.isRevoked();
+    expiry = await key.getExpirationTime();
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new ParseError(
+      `gossip/openpgp: the key could not be validated: ${detail}`,
+      { cause },
+    );
+  }
+  if (revoked) {
+    throw new ParseError(
+      `gossip/openpgp: the key is revoked and cannot be imported as ${purpose}`,
+    );
+  }
+  if (expiry === null) {
+    // openpgp.js returns null when no valid self-signature can be found —
+    // the key cannot prove anything about itself, so it cannot be one.
+    throw new ParseError("gossip/openpgp: the key has no valid self-signature");
+  }
+  if (expiry instanceof Date && expiry.getTime() <= Date.now()) {
+    throw new ParseError(
+      `gossip/openpgp: the key expired on ${expiry.toISOString()} and cannot be ` +
+        `imported as ${purpose}`,
+    );
+  }
+}
+
+/**
  * Import the user's own PGP private key as their Gossip identity.
  *
  * @param options - the armored key, the account it is for, and whether it
@@ -149,22 +234,7 @@ export async function importIdentityKey(
   const parsed = await readPrivateArmoredKey(options.armoredKey);
   // A key that says "do not use me" cannot become an identity. Both checks
   // read only public material, so they run before any passphrase work.
-  if (await parsed.isRevoked()) {
-    throw new ParseError(
-      "gossip/openpgp: the key is revoked and cannot be imported as an identity",
-    );
-  }
-  const expiry = await parsed.getExpirationTime();
-  if (expiry === null) {
-    // openpgp.js returns null when no valid self-signature can be found —
-    // the key cannot prove anything about itself, so it cannot be one.
-    throw new ParseError("gossip/openpgp: the key has no valid self-signature");
-  }
-  if (expiry instanceof Date && expiry.getTime() <= Date.now()) {
-    throw new ParseError(
-      `gossip/openpgp: the key expired on ${expiry.toISOString()} and cannot be imported as an identity`,
-    );
-  }
+  await requireAliveKey(parsed, "an identity");
 
   requireAddressBinding(parsed, address);
 
@@ -220,16 +290,98 @@ export async function importIdentityKey(
   };
 }
 
+/** Options for {@link importContactKey}. */
+export interface ImportContactOptions {
+  /** The contact's OpenPGP **public** key, ASCII-armored. */
+  readonly armoredKey: string;
+  /**
+   * The contact's mailbox. Canonicalized first (SPEC.md §4.1); the key
+   * must already carry a user ID for exactly this address, so the pin and
+   * the key agree before anything is stored.
+   */
+  readonly email: string;
+}
+
+/** A contact's imported public key: the identity anchor (SPEC.md §4.5). */
+export interface ImportedContactKey {
+  /** The canonical address this key is pinned under (SPEC.md §4.1). */
+  readonly address: string;
+  /** Primary key fingerprint (lowercase hex, as openpgp.js reports it). */
+  readonly fingerprint: string;
+  /** Primary key ID (lowercase hex). */
+  readonly keyID: string;
+  /** OpenPGP algorithm name of the primary key (e.g. `ed25519Legacy`). */
+  readonly algorithm: string;
+  /** Armored public key — encrypt to it straight away, no conversion. */
+  readonly publicKey: string;
+}
+
+/**
+ * Import a contact's PGP public key as their identity anchor.
+ *
+ * The fourth row of the import table (SPEC.md §4.5): a contact who has
+ * only a PGP key is the ordinary case in Gossip, so their key goes in
+ * exactly as it arrived and is usable as a recipient immediately — no
+ * conversion, no bundle required. What the import guarantees is that the
+ * anchor *is* an anchor:
+ *
+ * - **Public only.** A private block is `ParseError` naming what it is —
+ *   the mistake this catches is a user pasting their own secret key into
+ *   a contact field.
+ * - **Alive.** A revoked or expired key is refused, through the same
+ *   check the identity import uses: mail encrypted to a dead key is
+ *   mail nobody can read.
+ * - **Bound to the address.** The pin is (canonical address, key), and
+ *   the key must already carry that address — matched through the same
+ *   canonicalization as §4.4, with the same "here is what it does carry"
+ *   refusal. A key that does not claim the mailbox cannot be pinned to it.
+ *
+ * Verifying whether the contact cross-signed their Gossip bundle (§4.4) is
+ * a separate, boolean question — `verifyCrossCertification` — because "not
+ * cross-signed" is an answer, not an error.
+ *
+ * @param options - the armored public key and the address it is for.
+ * @returns the anchor: canonical address, fingerprints, algorithm, and the
+ *   armored public key, ready to encrypt to.
+ * @throws {ParseError} If the input does not parse, is a private key, is
+ *   revoked or expired, is not bound to the canonical address, or is not
+ *   the right shape.
+ */
+export async function importContactKey(
+  options: ImportContactOptions,
+): Promise<ImportedContactKey> {
+  if (options === null || typeof options !== "object") {
+    throw new ParseError("gossip/openpgp: importContactKey needs an options object");
+  }
+  if (typeof options.email !== "string") {
+    throw new ParseError("gossip/openpgp: the address must be a string");
+  }
+  // Same rule as the identity import: the binding is the canonical
+  // address, whatever spelling the caller typed (SPEC.md §4.1).
+  const address = canonicalizeAddress(options.email);
+
+  const key = await readPublicArmoredKey(options.armoredKey);
+  await requireAliveKey(key, "a contact key");
+  requireAddressBinding(key, address);
+
+  return {
+    address,
+    fingerprint: key.getFingerprint(),
+    keyID: key.getKeyID().toHex(),
+    algorithm: key.getAlgorithmInfo().algorithm,
+    publicKey: key.armor(),
+  };
+}
+
 /**
  * Require the key to already carry a user ID for the canonical address.
- *
  * Every email on the key is canonicalized the same way the caller's was, so
  * `John.Doe@gmail.com` on the key matches `johndoe@gmail.com` in the
  * request — and nothing else does.
  *
  * @throws {ParseError} If no user ID lands on the canonical address.
  */
-function requireAddressBinding(key: PrivateKey, address: string): void {
+function requireAddressBinding(key: Key, address: string): void {
   const carried = new Set<string>();
   for (const user of key.users) {
     const userID = user.userID;
