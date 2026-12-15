@@ -41,6 +41,14 @@ export {
   type MlKemParameterSet,
 } from "./pqkeys.js";
 
+// Classical key import — raw, PKCS#8, OpenSSH, age (SPEC.md §4.3).
+export {
+  importClassicalKeyPair,
+  type ClassicalAlgorithm,
+  type ClassicalKeyFormat,
+  type ClassicalKeyPair,
+} from "./classicalkeys.js";
+
 // Suites.
 export {
   AEAD,

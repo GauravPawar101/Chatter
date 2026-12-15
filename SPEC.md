@@ -265,7 +265,7 @@ through the same identity context as a generated one, with no parallel code
 path.
 
 An imported ML-KEM key becomes the post-quantum half of a **hybrid** key
-(§2), composed with an X25519 key — imported or generated. Gossip-generated
+(§2), composed with an X25519 key — imported (§4.3) or generated. Gossip-generated
 hybrid keys store the 32-byte root seed that noble expands into the two
 halves; a hybrid key built from imported component keys stores the halves
 directly instead:
@@ -282,6 +282,62 @@ ciphertext rather than assuming it. A blob carrying the `GSCK` magic with
 anything else unexpected — wrong version, wrong component id, wrong length —
 is a `ParseError`, and a ciphertext of the wrong length is rejected before
 any decapsulation runs.
+
+### 4.3 Classical keys — raw, PKCS8, OpenSSH, age
+
+The second row of the table imports classical keys for two jobs only: the
+**X25519 half of a hybrid KEM** (§2, composed with an imported or generated
+ML-KEM key as in §4.2) and the optional **Ed25519 co-signature**. The
+algorithm is always explicit — a raw 32-byte string does not say whether it
+is an X25519 scalar or an Ed25519 seed — and each format is parsed the way
+its own specification defines it:
+
+- **raw** — exactly 32 bytes (RFC 7748 scalar / RFC 8032 seed). Ed25519
+  additionally accepts the 64-byte `seed || public key` form that some
+  libraries export, and only when the embedded public key matches the seed:
+  64 bytes that disagree with each other are rejected rather than imported
+  as a key that cannot sign.
+- **PKCS8** — RFC 8410's fixed 48-byte form, as DER or as PEM
+  (`-----BEGIN PRIVATE KEY-----`). The two headers (OID 1.3.101.110 X25519,
+  1.3.101.112 Ed25519) are matched byte for byte; an SPKI *public* key and
+  an encrypted PKCS#8 block each get a targeted error (the latter naming
+  the command that decrypts it), and anything else is `ParseError`. The
+  attribute-carrying variant of RFC 8410 §10.3 is deliberately not
+  reinterpreted: only the fixed form exists here.
+- **OpenSSH** — `openssh-key-v1` files, armored or binary, **unencrypted
+  only**, parsed exactly as PROTOCOL.key specifies: the checkints, the
+  SSH-agent form of the secret key (64 bytes — seed ‖ public key), the
+  comment field, and the sequential padding to the 8-byte boundary (empty
+  when the section already lands on it, as real `ssh-keygen` output is).
+  Every agreement is verified — file header against embedded public key,
+  embedded public key against the stored one and against the one derived
+  from the seed — so a file that disagrees with itself, or whose pieces
+  agree with each other but not with the math, is rejected. An encrypted
+  file is refused with the `ssh-keygen -p` command that converts it, and
+  `ssh-rsa` or certificate key types are refused by name. OpenSSH cannot
+  write X25519 keys (`ssh-keygen -t x25519` reports "unknown key type"),
+  so this format carries Ed25519 only.
+- **age** — an X25519 identity (age spec, "The X25519 recipient type"):
+  BIP-173 bech32 with HRP `AGE-SECRET-KEY-`, as the bare string or as a
+  whole identity file (comment lines ignored, exactly one key per input).
+  Mixed case, invalid characters, a bad checksum, and non-canonical padding
+  bits are all rejected — two strings that decode to the same key would be a
+  malleability, not a convenience.
+
+The capability matrix (which format can carry which algorithm) is checked
+before the input is read: `age` and `openssh` name one algorithm each, and
+asking for the other is `CryptoError`, like naming an unregistered
+algorithm (§4.2). Everything about the *input* is `ParseError`.
+
+Imported keys go straight into the existing paths with no parallel code: an
+X25519 secret is the `x25519SecretKey` half of `kemKeyPairFromComponents`
+(§4.2), an Ed25519 seed is a co-signing key for `cosign` (§2), and both
+derive their public key through the library — so importing a key and
+generating from the same bytes produce the same key, which is what the
+RFC 7748, RFC 8032, RFC 8410, and age-specification test vectors in
+`test/classicalkeys.test.ts` pin down. Real `ssh-keygen` and OpenSSL output
+is exercised in `packages/openpgp/test/classical-interop.test.ts`, because
+`packages/core` may not spawn processes (AGENTS.md §3).
 
 ## 5. Settings
 
