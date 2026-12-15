@@ -47,6 +47,70 @@ export const IDENTITY_ALGORITHMS: readonly IdentityAlgorithm[] = Object.freeze([
   "slh-dsa-sha2-128s",
 ]);
 
+/**
+ * Wire IDs for the identity-key algorithms (SPEC.md §7.1).
+ *
+ * The suite components in `suites.ts` carry message-signing IDs only —
+ * SLH-DSA is identity-key nowhere else — so the invite format needs its
+ * own numbering for the four algorithms above. Stable forever: an ID
+ * written into an invite must mean the same algorithm for as long as
+ * invites exist.
+ */
+export const IDENTITY_ALG = {
+  MLDSA65: 1,
+  MLDSA87: 2,
+  SLH_DSA_SHA2_128S: 3,
+  SLH_DSA_SHAKE_128S: 4,
+} as const;
+
+const IDENTITY_ID_BY_NAME: Readonly<Record<IdentityAlgorithm, number>> =
+  Object.freeze({
+    "ml-dsa-65": IDENTITY_ALG.MLDSA65,
+    "ml-dsa-87": IDENTITY_ALG.MLDSA87,
+    "slh-dsa-sha2-128s": IDENTITY_ALG.SLH_DSA_SHA2_128S,
+    "slh-dsa-shake-128s": IDENTITY_ALG.SLH_DSA_SHAKE_128S,
+  });
+
+// The reverse table is written out rather than derived, so reading the
+// registry is a lookup and not a loop; the two tables cannot drift apart
+// unnoticed because `test/invite.test.ts` walks every algorithm through
+// both directions on every run.
+const IDENTITY_NAME_BY_ID: Readonly<Record<number, IdentityAlgorithm>> =
+  Object.freeze({
+    [IDENTITY_ALG.MLDSA65]: "ml-dsa-65",
+    [IDENTITY_ALG.MLDSA87]: "ml-dsa-87",
+    [IDENTITY_ALG.SLH_DSA_SHA2_128S]: "slh-dsa-sha2-128s",
+    [IDENTITY_ALG.SLH_DSA_SHAKE_128S]: "slh-dsa-shake-128s",
+  });
+
+/**
+ * Wire ID for an identity algorithm.
+ *
+ * @throws {CryptoError} If the algorithm is not in the registry — an
+ *   unregistered algorithm is a crypto-level refusal, not malformed input.
+ */
+export function identityAlgorithmId(algorithm: IdentityAlgorithm): number {
+  const id = IDENTITY_ID_BY_NAME[algorithm];
+  if (id === undefined) {
+    throw new CryptoError(`unknown identity algorithm ${String(algorithm)}`);
+  }
+  return id;
+}
+
+/**
+ * Resolve a wire ID back to an identity algorithm.
+ *
+ * @throws {CryptoError} If no algorithm is registered under this ID —
+ *   the same fail-closed rule as `kemFor` for unknown KEM IDs.
+ */
+export function identityAlgorithmById(id: number): IdentityAlgorithm {
+  const name = IDENTITY_NAME_BY_ID[id];
+  if (name === undefined) {
+    throw new CryptoError(`unknown identity algorithm id ${id}`);
+  }
+  return name;
+}
+
 /** Resolve an identity algorithm name to its signer. */
 export function identitySigner(algorithm: IdentityAlgorithm): Signer {
   const signer = IDENTITY_SIGNERS[algorithm];

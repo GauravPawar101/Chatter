@@ -562,11 +562,79 @@ Grace period behavior: in-flight mail encrypted to the pre-rotation key must dec
 
 **Search-index conflict:** if the local search index stores full bodies, old mail stays readable even after a key is burned. The settings UI says so when both are enabled, and **wipe index** is offered next to **burn keys**.
 
-## 7. Local search index (opt-in)
+## 7. Contacts and trust
+
+A contact starts out unknown: the first key that arrives for an address
+arrives without context. This section is the machinery that turns
+"someone sent me keys once" into something the user can see, compare, and
+be warned about when it changes — the invite format, pinning, fingerprint
+words and QR, and the rules for a contact's key when it rotates. The TOFU
+first-contact gap is a named risk (§10); everything here either closes it
+or makes it visible.
+
+### 7.1 Invite format — keys out of band
+
+An invite is how keys are exchanged before any mail exists: shown as a QR
+code, read aloud as fingerprint words, pasted into a chat — any channel
+that is not Gmail. It carries the sender's canonical address, their
+Gossip bundle (identity and hybrid KEM public keys), optionally their PGP
+public key, and a self-signature over all of it.
+
+The self-signature is **tamper evidence, not authenticity**: it binds the
+fields together, so an invite that was modified in transit fails to parse
+as a valid one — but it is made by a key the invite itself carries, so
+anyone can produce a valid invite claiming any address. Trust begins when
+the receiver pins what they parsed; the invite's job is only to arrive
+intact and complete.
+
+Layout, inside the standard armor (§2):
+
+```
+invite    = "GSIV" | version(1) = 1 | address | identity | kem | pgp | signature
+address   = u32be(len) | utf8 canonical address (§4.1)
+identity  = identityAlgId(1) | u32be(len) | identity public key
+kem       = kemId(1) | u32be(len) | hybrid KEM public key (§2)
+pgp       = u32be(len) | utf8 armored PGP public key — len 0 when not carried
+signature = u32be(len) | identity-key signature (§2), over every preceding byte
+```
+
+- **Armor:** `-----BEGIN GOSSIP INVITE-----` … `-----END GOSSIP INVITE-----`,
+  with distinct delimiters like every other Gossip document (§2): an
+  invite cannot be pasted into a composer and decrypted as mail, and a
+  captured message cannot be offered as an invite.
+- **Identity algorithm IDs:** 1 = ML-DSA-65, 2 = ML-DSA-87,
+  3 = SLH-DSA-SHA2-128s, 4 = SLH-DSA-SHAKE-128s — the identity-key set of
+  §2. KEM IDs are the §2 KEM registry (1 = ML-KEM-768+X25519,
+  2 = ML-KEM-1024+X25519). An ID that names no registered algorithm is
+  `CryptoError`, the same rule as §4.2.
+- **The address is canonical on the wire** (§4.1): `createInvite`
+  canonicalizes whatever spelling it is given, and `parseInvite` rejects
+  an address that is not already canonical rather than repairing it — one
+  mailbox, one invite.
+- **Bounded fields:** the address obeys the §4.1 limits; key lengths are
+  checked against the named algorithm's *exact* length before anything is
+  verified; and the optional PGP block is capped (64 KiB), so no field can
+  drive an unbounded allocation. The PGP block's contents are validated
+  where PGP keys are parsed (§4.5), not here — this layer carries it as
+  opaque text.
+- **Error contract:** structure — magic, version, declared lengths,
+  trailing bytes, invalid or non-canonical address — is `ParseError`; a
+  well-formed invite whose self-signature does not verify is
+  `VerificationError`. `parseInvite` never returns an unverified bundle of
+  fields: verification is *part of* parsing, because a parsed-but-
+  unverified invite is exactly the object that would get pinned.
+
+Invites are fresh rather than byte-reproducible: the identity signature
+carries FIPS 204's hedged randomness, so building the same invite twice
+produces two different — equally valid — blocks. What is fixed is the
+layout above: every invite contains exactly these fields in this order,
+and only the signature bytes differ between builds.
+
+## 8. Local search index (opt-in)
 
 Gmail's DOM only exposes messages you open, so the index fills as you read mail. A background crawl would need the Gmail API, which is out of scope for v1. The index lives in IndexedDB, encrypted under a key derived from your passphrase, with a side panel for search. Results link back to the Gmail thread.
 
-## 8. Milestones
+## 9. Milestones
 
 | # | Milestone | Deliverables | Done when |
 | --- | --- | --- | --- |
@@ -585,7 +653,7 @@ M1, M2, and M4 are the foundation. If they are right, the Gmail-facing milestone
 
 **Landed ahead of schedule:** the OpenPGP default-format engine (`packages/openpgp`) shipped as its own issue (#12) rather than waiting for M3, because M3's import work and the M5/M6 mail paths both stand on it. Its gate is the same four commands plus a real-`gpg` interoperability suite.
 
-## 9. Main risks
+## 10. Main risks
 
 1. **Gmail DOM changes** can break reading and composing → selectors isolated in one module, plus a canary test.
 2. **Unaudited PQ libraries.** `@noble/post-quantum` is well regarded but young, which is why the hybrid design matters.

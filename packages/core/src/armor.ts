@@ -6,11 +6,13 @@
  * deliberately boring: fixed delimiters, a short header block, standard
  * base64 at 64 characters per line.
  *
- * Two document kinds share this machinery with *different delimiters*:
+ * Three document kinds share this machinery with *different delimiters*:
  * messages (`GOSSIP MESSAGE`) and key-vault backups (`GOSSIP BACKUP`,
- * see `backup.ts`). Distinct delimiters are the point — a backup cannot be
- * pasted into a composer and decrypted as mail, and a captured message
- * cannot be offered as a restore file.
+ * see `backup.ts`). Invites (`GOSSIP INVITE`, see `invite.ts`) are the
+ * third kind, added with the contacts section (SPEC.md §7.1). Distinct
+ * delimiters are the point — a backup cannot be pasted into a composer
+ * and decrypted as mail, a captured message cannot be offered as a
+ * restore file, and none of the three can be read as another.
  *
  * The armor carries no security properties of its own. CRC-24 lives inside
  * the binary envelope and is checked by {@link parseEnvelope}; the base64
@@ -33,6 +35,12 @@ export const BACKUP_ARMOR_BEGIN = "-----BEGIN GOSSIP BACKUP-----";
 
 /** Closing delimiter of a Gossip backup armor block. */
 export const BACKUP_ARMOR_END = "-----END GOSSIP BACKUP-----";
+
+/** Opening delimiter of a Gossip invite armor block (SPEC.md §7.1). */
+export const INVITE_ARMOR_BEGIN = "-----BEGIN GOSSIP INVITE-----";
+
+/** Closing delimiter of a Gossip invite armor block (SPEC.md §7.1). */
+export const INVITE_ARMOR_END = "-----END GOSSIP INVITE-----";
 
 /** Characters per base64 line. */
 const LINE_LENGTH = 64;

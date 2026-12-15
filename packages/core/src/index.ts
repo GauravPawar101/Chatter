@@ -21,9 +21,12 @@ export { aeadFor, XCHACHA20_POLY1305, AES_256_GCM, AES_256_GCM_SIV, type Aead } 
 export { kdfFor, HKDF_SHA512, HKDF_SHA3_256, type Kdf } from "./kdf.js";
 export { pad, unpad, padLength, padBucket } from "./pad.js";
 export {
+  IDENTITY_ALG,
   IDENTITY_ALGORITHMS,
   IDENTITY_CONTEXT,
   generateIdentity,
+  identityAlgorithmById,
+  identityAlgorithmId,
   identityPublicKey,
   identitySigner,
   signIdentity,
@@ -92,12 +95,24 @@ export {
   ARMOR_END,
   BACKUP_ARMOR_BEGIN,
   BACKUP_ARMOR_END,
+  INVITE_ARMOR_BEGIN,
+  INVITE_ARMOR_END,
   armor,
   armorBlock,
   dearmor,
   dearmorBlock,
   type ArmorHeaders,
 } from "./armor.js";
+
+// Invite format — keys out of band (SPEC.md §7.1).
+export {
+  INVITE_VERSION,
+  MAX_INVITE_PGP_LENGTH,
+  createInvite,
+  parseInvite,
+  type CreateInviteOptions,
+  type ParsedInvite,
+} from "./invite.js";
 
 // Encoding helpers.
 export { base64Decode, base64Encode } from "./base64.js";

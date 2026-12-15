@@ -6,7 +6,7 @@
  * into a single 32-byte shared secret via HKDF. The classical half is what
  * keeps the construction secure if ML-KEM turns out to be broken, and the
  * ML-KEM half is what keeps it secure against a quantum adversary — that is
- * the whole reason the library's relative youth (SPEC §9.2) is acceptable.
+ * the whole reason the library's relative youth (SPEC §10.2) is acceptable.
  *
  * ML-KEM-512 is not registered anywhere in this file, so no suite can name it.
  */

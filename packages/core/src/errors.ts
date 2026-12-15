@@ -6,6 +6,13 @@
  * `parseEnvelope` knows it found a bug. Crypto and verification failures are
  * reported as {@link CryptoError} / {@link VerificationError} so callers can
  * tell "this input is malformed" apart from "this input is hostile".
+ *
+ * Two documented exceptions widen *which* typed error, never *that* it is
+ * typed: `parseInvite` (SPEC.md §7.1) verifies a self-signature as part of
+ * parsing, so a well-formed-but-tampered invite is `VerificationError`, and
+ * any parser that resolves a wire algorithm ID refuses an unregistered one
+ * with `CryptoError`. Both remain in this hierarchy — no parser ever throws
+ * a bare `Error`.
  */
 
 /** Base class for every deliberate error raised by this package. */

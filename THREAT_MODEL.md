@@ -11,6 +11,7 @@ Status: **skeleton (M0)**. Expanded and reviewed as milestones land; referenced 
 | Passphrase | User's head | Unlocks the vault; Argon2id raises the cost of guessing it |
 | Decrypted plaintext | Background worker memory, extension iframe | Reading the user's mail |
 | Contact keyring (pinned public keys) | Local storage | Substituting a key → undetected MITM if pins are replaced |
+| Invite (keys out of band, SPEC.md §7.1) | QR / chat / any non-Gmail channel, transient | Substituted keys *before* the first pin — the TOFU gap below; the invite's self-signature proves the fields arrived intact, never that the sender is who they claim to be |
 | Search index (opt-in) | IndexedDB, encrypted under passphrase key | Bulk disclosure of subjects/bodies if decrypted |
 | Settings profile | Local storage | Weakening security settings (e.g. turning off fail-closed) |
 
