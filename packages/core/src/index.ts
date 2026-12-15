@@ -15,7 +15,7 @@ export const CORE_VERSION = "0.1.0";
 export { CryptoError, GossipError, ParseError, VerificationError } from "./errors.js";
 
 // Primitives.
-export { kemFor, kemCipherTextLength, kemPublicKeyLength, generateKemKeyPair, HYBRID_LABEL, HYBRID_MLKEM768_X25519, HYBRID_MLKEM1024_X25519 } from "./kem.js";
+export { kemFor, kemCipherTextLength, kemPublicKeyLength, generateKemKeyPair, kemKeyPairFromComponents, kemGetPublicKey, kemDecapsulate, HYBRID_LABEL, HYBRID_MLKEM768_X25519, HYBRID_MLKEM1024_X25519, type HybridComponentSecret } from "./kem.js";
 export { sigFor, signatureLength, signMessage, verifyMessage, cosign, verifyCosign, cosignPublicKey, generateCosignKeyPair, generateSigningKeyPair, SIGN_CONTEXT } from "./sign.js";
 export { aeadFor, XCHACHA20_POLY1305, AES_256_GCM, AES_256_GCM_SIV, type Aead } from "./aead.js";
 export { kdfFor, HKDF_SHA512, HKDF_SHA3_256, type Kdf } from "./kdf.js";
@@ -31,6 +31,15 @@ export {
   type IdentityAlgorithm,
   type IdentityKeyPair,
 } from "./identity.js";
+
+// Raw post-quantum key import (SPEC.md §4.2).
+export {
+  importMlDsa,
+  importMlKem,
+  type MlDsaAlgorithm,
+  type MlKemKeyPair,
+  type MlKemParameterSet,
+} from "./pqkeys.js";
 
 // Suites.
 export {

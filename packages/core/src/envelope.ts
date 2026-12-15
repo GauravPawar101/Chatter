@@ -53,7 +53,7 @@ import {
   u32be,
 } from "./bytes.js";
 import { CryptoError, ParseError, VerificationError } from "./errors.js";
-import { kemCipherTextLength, kemFor, kemPublicKeyLength } from "./kem.js";
+import { kemCipherTextLength, kemDecapsulate, kemFor, kemGetPublicKey, kemPublicKeyLength } from "./kem.js";
 import { kdfFor } from "./kdf.js";
 import { padLength, pad as padMessage, unpad } from "./pad.js";
 import { systemRandom, type RandomSource } from "./random.js";
@@ -581,11 +581,12 @@ export function decrypt(
     );
   }
 
-  const kem = kemFor(suite.kem);
   const aead = aeadFor(suite.aead);
   const kdf = kdfFor(suite.kdf);
 
-  const ourKeyId = keyIdFor(kem.getPublicKey(params.recipientSecretKey));
+  // Dispatches on the secret-key form: root seed or imported component blob
+  // (SPEC.md §4.2) — both derive the byte-identical public key.
+  const ourKeyId = keyIdFor(kemGetPublicKey(suite.kem, params.recipientSecretKey));
   const index = parsed.recipients.findIndex((recipient) =>
     constantTimeEqual(recipient.keyId, ourKeyId),
   );
@@ -596,7 +597,8 @@ export function decrypt(
   }
   const recipient = parsed.recipients[index]!;
 
-  const sharedSecret = kem.decapsulate(
+  const sharedSecret = kemDecapsulate(
+    suite.kem,
     recipient.cipherText,
     params.recipientSecretKey,
   );

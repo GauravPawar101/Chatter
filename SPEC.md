@@ -181,7 +181,9 @@ key material is touched.
   label` through HKDF-SHA-512 into one 32-byte shared secret. This is Gossip's
   own composition, not a standard, so it is covered by round-trip, determinism,
   and tamper tests rather than by an external answer file; the ML-KEM and X25519
-  halves are covered by NIST's vectors.
+  halves are covered by NIST's vectors. Hybrid secret keys have two storage
+  forms — the root seed noble expands, or the imported-component blob of §4.2 —
+  and both decapsulate to byte-identical secrets.
 - **Known-answer tests:** `packages/core/test/vectors/kat.json` is generated
   from NIST ACVP/CAVP and RFC vectors by `pnpm vectors`; CI fails if it is
   stale. Provenance and refresh instructions are in
@@ -244,6 +246,42 @@ Key generation binds this way: `generateIdentityKey` canonicalizes the
 address it is given and writes the canonical form into the key's user ID, so
 the binding cannot be bypassed by an un-canonical spelling. The same
 canonical form is the input to `addressBytes` for pins and commitments.
+
+### 4.2 Raw post-quantum keys — seed, secret key, and the hybrid
+
+ML-KEM and ML-DSA keys import in either FIPS shape: the **KeyGen seed**
+(64 bytes `d || z` for ML-KEM, 32 bytes for ML-DSA) or the full **secret
+key** (2400/3168 and 4032/4896 bytes). The parameter set is always given
+explicitly — a 64-byte seed does not say whether it belongs to ML-KEM-768 or
+ML-KEM-1024 — and only the offered sets exist: ML-KEM-512 and ML-DSA-44 are
+not registered (§2.1) and are rejected like any unregistered algorithm,
+with `CryptoError`. A wrong length or shape is a `ParseError` that names the
+lengths which would have worked; bytes of a *valid* length import even when
+they look random, because every byte string of that length is a possible
+FIPS key and the standards define no validity check to apply.
+
+An imported ML-DSA key is an ordinary identity key: it signs and verifies
+through the same identity context as a generated one, with no parallel code
+path.
+
+An imported ML-KEM key becomes the post-quantum half of a **hybrid** key
+(§2), composed with an X25519 key — imported or generated. Gossip-generated
+hybrid keys store the 32-byte root seed that noble expands into the two
+halves; a hybrid key built from imported component keys stores the halves
+directly instead:
+
+```
+GSCK | version (1) | KEM component id (1) | ML-KEM dk | X25519 sk
+```
+
+Both forms derive the same public key (ML-KEM `ek` first, then the X25519
+point), produce the same wire format, and decapsulate to byte-identical
+shared secrets — the form is a storage detail that dispatches on the magic,
+and `test/kemkeys.test.ts` proves the equality against a root-seeded
+ciphertext rather than assuming it. A blob carrying the `GSCK` magic with
+anything else unexpected — wrong version, wrong component id, wrong length —
+is a `ParseError`, and a ciphertext of the wrong length is rejected before
+any decapsulation runs.
 
 ## 5. Settings
 
