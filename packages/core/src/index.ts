@@ -114,6 +114,21 @@ export {
   type ParsedInvite,
 } from "./invite.js";
 
+// Contact pins and rotation acceptance (SPEC.md §7.2).
+export {
+  DEFAULT_CONTACT_SETTINGS,
+  contactFromInvite,
+  contactFromPgpKey,
+  isVerified,
+  receiveInvite,
+  validateContactSettings,
+  type Contact,
+  type ContactSettings,
+  type ContactSource,
+  type InviteDecision,
+  type WarnReason,
+} from "./pinning.js";
+
 // Encoding helpers.
 export { base64Decode, base64Encode } from "./base64.js";
 export {

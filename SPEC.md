@@ -470,7 +470,7 @@ Three presets (**Balanced** default, **Paranoid**, **Custom**) plus a searchable
 | Cryptography | **Format: OpenPGP (default) / Gossip envelope**, cipher **AES-256**, hash **SHA-512**, compression **none**, key type **Ed25519 + Curve25519 (legacy)**, AEAD **off**; envelope settings (suite, KDF, padding bucket, hybrid signatures) appear only when the envelope format is selected |
 | Keys and rotation | **Rotation interval 90 days**/30/180/manual, expiry reminder **on** (7 days before due), rotate on key-change event **on** |
 | Retired keys | **Kept (default)**, grace period 14 days, auto-burn after N days *(opt-in destruction — see §6)* |
-| Contacts and trust | **Auto-accept signed rotations on**, warn on unverified contacts, require verification before sending off, offer post-quantum per contact **on where they have a Gossip bundle** (contacts with only a PGP key show a permanent **classical only** badge) |
+| Contacts and trust | **Auto-accept signed rotations on**, **warn on unverified contacts on**, require verification before sending off *(default off)*, classical fallback **off**, offer post-quantum per contact **on where they have a Gossip bundle** (contacts with only a PGP key show a permanent **classical only** badge) |
 | Reading | **Banner per message**/auto-decrypt verified contacts/never auto, remember choice per thread |
 | Composing | **Encrypt by default for pinned contacts on, encrypt subject on**, signature on/off, block send on any unpinned recipient on |
 | Rendering | **Plain text** / Markdown subset, link handling (inert, confirm-click), no remote content (fixed) |
@@ -629,6 +629,54 @@ carries FIPS 204's hedged randomness, so building the same invite twice
 produces two different — equally valid — blocks. What is fixed is the
 layout above: every invite contains exactly these fields in this order,
 and only the signature bytes differ between builds.
+
+### 7.2 Pinning and rotation acceptance
+
+Every contact is a **pin**: the pair *(canonical address, key material)*,
+stored with a `verified` flag that only the user can set — by comparing
+fingerprints out of the words/QR display (§7.3). An invite builds a pin;
+it never grants one. `receiveInvite` in `@gossip/core` is the one place
+that decides what an arriving invite does to a pin, and it returns a
+decision rather than performing storage, so the rule is testable as a
+table:
+
+| State | Arriving invite | Decision |
+| --- | --- | --- |
+| no pin | valid | **pin** — first contact is TOFU, `verified: false` |
+| pinned | valid, same keys | **unchanged** — a re-send is not an event |
+| pinned, same identity key | valid, different keys | **accept** — silent rotation, *only* if signed by the pinned identity key and auto-accept is on |
+| pinned | valid, different identity key | **warn** (`identity-changed`) |
+| pinned | signature does not verify | **warn** (`not-identity-signed`) |
+| pinned | malformed, or an unregistered algorithm | **warn** (`malformed`) |
+| pinned | valid rotation, auto-accept **off** | **warn** (`auto-accept-off`) |
+
+- **What makes a rotation silent** is exactly one thing: the arriving
+  invite's self-signature verifies under the **pinned** identity key —
+  the same key the user already pinned, so the new keys arrive with the
+  identity's own signature on them. That is the issue's rule made
+  mechanical: *accepted silently only when it carries a valid identity
+  signature; otherwise the user gets an explicit warning.*
+- **An identity-key change is never silent.** A different identity key
+  cannot have been signed by the pinned one through this format, so it
+  warns (`identity-changed`) and the user re-verifies from scratch —
+  `verified` never survives an identity change.
+- **Warnings carry no key material.** Every warn decision returns
+  `contact: null`: there is nothing to store, and nothing to pin from an
+  invite that failed. The decision never throws for any invite *string* —
+  malformed input is a warning, not a crash — but it does throw
+  `ParseError` when the caller hands it a pin for a *different* address,
+  and `CryptoError` for invalid settings, because those are caller bugs
+  that must not be papered over as warnings.
+- **`contactFromPgpKey`** builds the other kind of pin — a PGP-only
+  contact from the row-4 import (§4.5), `bundle: null` — so both import
+  paths land in one record type. A bundle arriving for a PGP-only contact
+  warns rather than upgrading silently: there is no pinned identity key
+  that could have signed it.
+
+Settings (§5 "Contacts and trust"): **auto-accept signed rotations on**,
+**warn on unverified contacts on**, **require verification before
+sending off off**, **classical fallback off** — validated in core like
+every other security-relevant setting (`CryptoError`, never clamped).
 
 ## 8. Local search index (opt-in)
 
