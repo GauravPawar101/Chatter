@@ -41,7 +41,14 @@ export const CONTEXT_NOTATION = "gossip.context@openpgp.org";
 const SIGNATURE_PROBLEM =
   /sign|verif|authenticat|issuer|not signed|identity/i;
 
-function operationError(operation: string, cause: unknown): Error {
+/**
+ * Map an openpgp.js failure to the fail-closed error contract.
+ *
+ * Exported for `crosscert.ts`, which must classify failures exactly the way
+ * message verification does — a signature problem is a `VerificationError`,
+ * everything else a `CryptoError`, never a bare `Error`.
+ */
+export function operationError(operation: string, cause: unknown): Error {
   const detail = cause instanceof Error ? cause.message : String(cause);
   const message = `gossip/openpgp: ${operation} failed: ${detail}`;
   if (SIGNATURE_PROBLEM.test(detail)) {
@@ -86,7 +93,16 @@ function decodeText(data: Uint8Array): string {
   return new TextDecoder().decode(data).replace(/\r\n/g, "\n");
 }
 
-function readContext(packets: readonly SignaturePacket[]): string | null {
+/**
+ * Read the context notation (`CONTEXT_NOTATION`) from signature packets.
+ *
+ * Exported for `crosscert.ts`, which uses the same notation name with the
+ * cross-certification context as its value, so both readers agree on where
+ * the binding lives.
+ *
+ * @returns the first matching notation's value, or `null`.
+ */
+export function readContext(packets: readonly SignaturePacket[]): string | null {
   for (const packet of packets) {
     for (const notation of packet.rawNotations ?? []) {
       if (notation.name === CONTEXT_NOTATION) {

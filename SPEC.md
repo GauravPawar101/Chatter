@@ -339,6 +339,66 @@ RFC 7748, RFC 8032, RFC 8410, and age-specification test vectors in
 is exercised in `packages/openpgp/test/classical-interop.test.ts`, because
 `packages/core` may not spawn processes (AGENTS.md §3).
 
+### 4.4 Your own PGP key — identity import and cross-certification
+
+The third row of the table takes the user's own OpenPGP **private** key and
+makes it their default Gossip identity key. It is stricter than a parser,
+because the key is becoming the identity everything else hangs off:
+
+- **Private, parseable, and alive.** Malformed armor is `ParseError`; a
+  *public* key is refused with a message that says so (paste-the-wrong-block
+  is the ordinary mistake here). A **revoked** or **expired** key is refused
+  outright — a key that says "do not use me" cannot become an identity, and
+  an expired one cannot produce signatures anyone will accept.
+- **Bound to the address, canonically.** The requested address is
+  canonicalized first (§4.1) and the key must already carry a user ID for
+  exactly that mailbox; every user ID on the key is canonicalized the same
+  way, so `John.Doe@gmail.com` matches `johndoe@gmail.com`. A mismatch is
+  `ParseError` and the message lists what the key *does* carry, so the user
+  can see which account it belongs to. Nothing is retyped into place:
+  importing someone else's key under your address fails here.
+- **Opened, not re-sealed.** An encrypted key needs its passphrase; a
+  missing or wrong one is `CryptoError` with one uniform message — the
+  answer to "what is the passphrase" is the same either way, and no raw
+  library error escapes. The output is armored **without** a passphrase:
+  the passphrase only reads the user's existing key, and sealing the result
+  at rest is the key vault's job (§5.1), not a second passphrase scheme
+  layered into the import.
+- **Rewritten to advertise what Gossip can use.** While the key is
+  decrypted, the self-signature is re-signed with the full algorithm
+  registry (`installFullPreferences` — the same rewrite `generateIdentityKey`
+  performs, through the same code), so recipients of this key can be sent
+  whatever the user picked instead of openpgp.js's short default list.
+
+**Cross-certification** bridges the two worlds: a contact who already trusts
+your PGP key has no way to connect that trust to the new Gossip bundle, so
+your PGP key signs a *statement* naming your canonical address and your
+bundle's public identity key, and the contact verifies it with the key they
+already trust. The statement is one exact encoding:
+
+```
+statement = utf8("GossipCrossCertV1") || u32be(len(address)) || utf8(address)
+          || bundleIdentityPublicKey
+```
+
+The address is canonicalized inside the builder (one mailbox, one
+statement), and the length prefix makes the split unambiguous, so no two
+(address, key) pairs can produce the same bytes. The signature is detached
+and armored, and carries the Gossip context notation (§3, the notation
+message context binding uses) with the cross-certification value;
+verification **requires** it, so a plain `gpg` signature of the same bytes —
+valid as a signature, wrong as a claim — is not a cross-certification.
+`verifyCrossCertification` answers **`false`** for every "no" (wrong key,
+wrong statement, tampered signature, missing notation), because "not
+cross-signed" is a real answer the UI acts on; malformed inputs are still
+`ParseError`, and a verification that cannot run at all is still a typed
+crypto/verification error. The API signs Gossip statements only — a
+statement without the domain separator is refused, so the identity key is
+not usable as a general signing oracle through it.
+
+Cross-certification is local and explicit: nothing is published, nothing is
+automatic, and the contact's decision stays theirs.
+
 ## 5. Settings
 
 Three presets (**Balanced** default, **Paranoid**, **Custom**) plus a searchable settings page. Anything that weakens security sits under **Advanced** with a warning. A settings export/import lets you move a profile between machines.

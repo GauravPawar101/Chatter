@@ -67,6 +67,23 @@ export {
   type GossipKeyPair,
 } from "./keygen.js";
 
+// Importing the user's own PGP private key (SPEC.md §4.4).
+export {
+  importIdentityKey,
+  type ImportIdentityOptions,
+  type ImportedIdentity,
+} from "./keyimport.js";
+
+// Cross-certification: the PGP identity key vouches for the Gossip bundle.
+export {
+  CROSS_CERT_CONTEXT,
+  crossCertify,
+  identityStatement,
+  verifyCrossCertification,
+  type CrossCertifyOptions,
+  type VerifyCrossCertificationOptions,
+} from "./crosscert.js";
+
 // Preference installation (exported so imported keys can be upgraded too).
 export { advertisedFeatures, installFullPreferences } from "./preferences.js";
 
