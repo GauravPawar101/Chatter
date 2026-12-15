@@ -144,6 +144,17 @@ export {
   normalizeAddress,
 } from "./address.js";
 
+// Per-contact protection policy (SPEC.md §4.6): the offer-post-quantum
+// toggle, the permanent classical-only badge, and which one wins.
+export {
+  DEFAULT_OFFER_POST_QUANTUM,
+  contactProtection,
+  type ContactBadge,
+  type ContactProtection,
+  type ContactProtectionInput,
+  type ProtectionMode,
+} from "./contactpolicy.js";
+
 // Encrypted-at-rest vault (SPEC.md §5 "Lock and storage", §6).
 export {
   MAX_RECORD_ID_LENGTH,

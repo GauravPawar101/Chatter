@@ -219,7 +219,7 @@ Each import type has a limited role:
 | A contact's PGP public key | Pinned as an identity anchor and usable as a recipient straight away. It can verify their Gossip bundle if they cross-signed it. | No |
 | Gossip backup file | Full restore | Yes |
 
-Post-quantum protection for a contact needs their **Gossip** bundle, and a per-contact **offer post-quantum** toggle decides whether Gossip keeps trying the envelope format with them. Where only their PGP key is known, the UI shows a permanent **classical only** badge on their mail rather than pretending the toggle changed anything.
+Post-quantum protection for a contact needs their **Gossip** bundle, and a per-contact **offer post-quantum** toggle decides whether Gossip keeps trying the envelope format with them (§4.6). Where only their PGP key is known, the UI shows a permanent **classical only** badge on their mail rather than pretending the toggle changed anything.
 
 Importing a private key into a browser extension widens its exposure, so the UI recommends importing public keys and cross-signing with local tooling where possible.
 
@@ -249,7 +249,8 @@ canonical form is the input to `addressBytes` for pins and commitments.
 
 ### 4.2 Raw post-quantum keys — seed, secret key, and the hybrid
 
-ML-KEM and ML-DSA keys import in either FIPS shape: the **KeyGen seed**
+The first row of the table takes ML-KEM and ML-DSA keys in either FIPS
+shape: the **KeyGen seed**
 (64 bytes `d || z` for ML-KEM, 32 bytes for ML-DSA) or the full **secret
 key** (2400/3168 and 4032/4896 bytes). The parameter set is always given
 explicitly — a 64-byte seed does not say whether it belongs to ML-KEM-768 or
@@ -428,6 +429,37 @@ for the exact statement signed by that exact key with the cross-
 certification notation, `false` for every "no". Not being cross-signed is
 an answer the UI acts on (the permanent **classical only** badge, §4), not
 an error, and it never blocks using the key as a recipient.
+
+### 4.6 The per-contact protection policy
+
+Two facts decide how outgoing mail is protected: whether the contact has a
+**Gossip identity bundle** (the only thing that can carry post-quantum
+protection) and the user's per-contact **offer post-quantum** toggle
+(default **on**, §5). `contactProtection` in `@gossip/core` turns them
+into exactly one decision — a pure function, no I/O, no key material, no
+clock — so the rule is a table rather than a vibe:
+
+| Contact has bundle | Offer toggle | Mode | Badge |
+| --- | --- | --- | --- |
+| no | on or off | classical | **classical only** (permanent) |
+| yes | on | post-quantum | none |
+| yes | off | classical | none |
+
+Two invariants hold in both directions:
+
+- **Capability beats preference.** With no bundle the toggle is *not
+  consulted* — it is a preference, not a capability — and the answer is
+  permanently classical with the badge attached, so no switch can clear
+  a badge that marks a real gap. The stronger mode is only ever chosen
+  when the contact can actually receive it: this is the fail-closed
+  direction.
+- **Preference is honoured when capability exists.** Bundle but toggle
+  off is classical *by choice* — no badge, because nothing is missing.
+
+Nonsense input is `ParseError`, never a silent coercion: a policy fed a
+non-boolean bundle status refuses to decide rather than guessing toward
+one mode. The decision itself never fails for any well-typed pair of
+booleans — every combination is in the table above.
 
 ## 5. Settings
 

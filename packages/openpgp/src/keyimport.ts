@@ -375,6 +375,7 @@ export async function importContactKey(
 
 /**
  * Require the key to already carry a user ID for the canonical address.
+ *
  * Every email on the key is canonicalized the same way the caller's was, so
  * `John.Doe@gmail.com` on the key matches `johndoe@gmail.com` in the
  * request — and nothing else does.
