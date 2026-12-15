@@ -729,6 +729,64 @@ parse error, not a silent misread.
   its own — it is the thing the *user* compares out of band, which is
   what turns TOFU into verification.
 
+### 7.4 Verification at send time
+
+Two §5 settings act when the user is about to send — **warn on
+unverified contacts** and **require verification before sending** — and
+one decides what happens when a bundle cannot be used — **classical
+fallback**. They are decisions, not side effects, so they are functions
+in core that the compose path calls and the tests walk:
+
+**`verificationGate(contact, settings)`** → `{ warnUnverified, blocked }`:
+
+| Contact | warn on unverified | require verification | Result |
+| --- | --- | --- | --- |
+| verified | any | any | no warning, never blocked |
+| unverified | on | off | `warnUnverified` |
+| unverified | off | off | silent |
+| unverified | on | on | `warnUnverified` **and** `blocked` |
+| unverified | off | on | `blocked` |
+
+`blocked` means the compose path refuses to send until the user
+verifies the fingerprint out of band (§7.3) — it is a *setting*, off by
+default, so the fail-closed default here is the warning, not the wall.
+A verified contact is never warned about and never blocked, whatever
+the settings say: verification is the thing the settings are asking
+for.
+
+**`sendProtection(input)`** decides the format, extending §4.6 with the
+two facts it does not know — whether the bundle is *usable* (its KEM id
+is registered and its keys are the right length) and whether the user
+allows a **classical fallback**:
+
+| Bundle | offer PQ | bundle usable | fallback | Result |
+| --- | --- | --- | --- | --- |
+| none | — | — | — | `send` classical + `classical-only` badge (capability, §4.6) |
+| yes | off | — | — | `send` classical, no badge (choice, §4.6) |
+| yes | on | yes | — | `send` post-quantum |
+| yes | on | no | **off** (default) | **`refuse`** — `bundle-unusable` |
+| yes | on | no | on | `send` classical, **`downgraded: true`** |
+
+- **No silent downgrade, ever.** With the fallback off (default), an
+  unusable bundle refuses the send — the compose path fails closed with
+  an error naming the recipient, exactly as §2 demands of a
+  substitution. With the fallback on, the send goes classical *and*
+  reports `downgraded: true`, which the UI must show: the user turned
+  this on, but the message still changed format, and a change of format
+  is never invisible (AGENTS §7: never downgrade silently).
+- **`refuse` carries the badge too**, so the UI can explain *why* —
+  this contact is classical-capable only — rather than showing a
+  generic failure.
+- **Capability vs choice vs failure stay distinct**: the first row is
+  "they can only receive classical" (badge, no downgrade flag), the
+  second is "the user chose classical" (no badge), the last two are
+  "the bundle we pinned stopped working" (refuse or flagged
+  downgrade). Collapsing any two of these would either hide a real
+  failure or cry wolf on a normal PGP contact.
+
+Settings validation is unchanged (§7.2): an invalid setting is
+`CryptoError`, never clamped — a gate reading garbage must not open.
+
 ## 8. Local search index (opt-in)
 
 Gmail's DOM only exposes messages you open, so the index fills as you read mail. A background crawl would need the Gmail API, which is out of scope for v1. The index lives in IndexedDB, encrypted under a key derived from your passphrase, with a side panel for search. Results link back to the Gmail thread.

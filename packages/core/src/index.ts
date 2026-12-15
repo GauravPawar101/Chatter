@@ -151,6 +151,16 @@ export {
   wordForByte,
 } from "./wordlist.js";
 
+// Send-time trust decisions (SPEC.md §7.4).
+export {
+  contactBundleUsable,
+  sendProtection,
+  verificationGate,
+  type SendDecision,
+  type SendProtectionInput,
+  type VerificationGate,
+} from "./sendpolicy.js";
+
 // Encoding helpers.
 export { base64Decode, base64Encode } from "./base64.js";
 export {

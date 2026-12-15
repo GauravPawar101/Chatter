@@ -29,6 +29,7 @@
 
 import { canonicalizeAddress } from "./address.js";
 import { CryptoError, ParseError, VerificationError } from "./errors.js";
+import type { IdentityAlgorithm } from "./identity.js";
 import {
   parseInvite,
   type ParsedInvite,
@@ -60,7 +61,7 @@ export interface Contact {
   /** Gossip bundle, or `null` for a PGP-only contact. */
   readonly bundle: {
     /** Identity algorithm whose key signs this contact's bundles. */
-    readonly identityAlgorithm: string;
+    readonly identityAlgorithm: IdentityAlgorithm;
     /** The contact's identity public key — what a rotation must be signed by. */
     readonly identityPublicKey: Uint8Array;
     /** Registered hybrid KEM component ID (SPEC.md §2). */
