@@ -129,6 +129,28 @@ export {
   type WarnReason,
 } from "./pinning.js";
 
+// Fingerprints — words and QR (SPEC.md §7.3).
+export {
+  FINGERPRINT_LENGTH,
+  FINGERPRINT_QR_PREFIX,
+  FINGERPRINT_WORD_COUNT,
+  FINGERPRINT_WORDLIST_SIZE,
+  contactFingerprint,
+  contactFingerprintWords,
+  fingerprintMatches,
+  fingerprintQrPayload,
+  fingerprintWords,
+  formatFingerprintWords,
+  parseFingerprintQr,
+  wordsFingerprint,
+  type ScannedFingerprint,
+} from "./fingerprint.js";
+export {
+  FINGERPRINT_WORDS,
+  byteForWord,
+  wordForByte,
+} from "./wordlist.js";
+
 // Encoding helpers.
 export { base64Decode, base64Encode } from "./base64.js";
 export {

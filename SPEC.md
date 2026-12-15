@@ -678,6 +678,57 @@ Settings (§5 "Contacts and trust"): **auto-accept signed rotations on**,
 sending off off**, **classical fallback off** — validated in core like
 every other security-relevant setting (`CryptoError`, never clamped).
 
+### 7.3 Fingerprint words and QR
+
+Verification needs something the user can *compare*: short enough to
+read aloud, exact enough that a different key cannot pass. Gossip uses
+two renderings of one number — words to read, a QR code to scan.
+
+**The fingerprint** is `SHA-256("GossipFingerprintV1" ‖ mode ‖ address
+‖ key material)`, truncated to its first 16 bytes (128 bits):
+
+- mode `0` (a bundle contact): *key material* is the identity public
+  key;
+- mode `1` (a PGP-only contact): *key material* is the armored PGP
+  public key.
+
+It covers the **address and the identity key only** — deliberately not
+the KEM or PGP encryption keys. Those rotate under the pinned identity
+signature (§7.2), and `verified` survives such a rotation, so the words
+a user compared must survive it too: they answer *who is this*, not
+*which key encrypts today*. An identity-key change moves the
+fingerprint, which is exactly the event that resets `verified`.
+
+**The words**: each of the 16 fingerprint bytes selects one word from
+the fixed 256-word list (8 bits per word, `wordlist.ts`), giving 16
+words. The list is sorted, unique, lowercase, and **stable forever** —
+any edit would change every existing fingerprint's rendering. Display
+is in four groups of four (`word1 word2 word3 word4 · …`) so a reader
+can pause; the canonical string is the words separated by single
+spaces.
+
+**The QR payload** is one line, no armor:
+
+```
+GOSSIPFP1|<canonical address>|<word1> <word2> … <word16>
+```
+
+Scanning yields the *address* as well as the words, so a scan can tell
+"this is a different person's fingerprint" apart from "this is the
+right person with the wrong words" — comparing only the words would
+conflate the two. The version prefix means a future format change is a
+parse error, not a silent misread.
+
+- **Error contract:** structure — prefix, field count, word count,
+  unknown word, non-canonical address — is `ParseError`. Comparing is
+  not parsing: `fingerprintMatches` returns a boolean and never claims
+  a mismatch is malformed input. A fuzzed string can only ever produce
+  `ParseError` from the parser.
+- **Not a secret:** the fingerprint is derived from public keys; it is
+  safe to display, scan, and read aloud. It authenticates nothing on
+  its own — it is the thing the *user* compares out of band, which is
+  what turns TOFU into verification.
+
 ## 8. Local search index (opt-in)
 
 Gmail's DOM only exposes messages you open, so the index fills as you read mail. A background crawl would need the Gmail API, which is out of scope for v1. The index lives in IndexedDB, encrypted under a key derived from your passphrase, with a side panel for search. Results link back to the Gmail thread.
