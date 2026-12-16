@@ -10,7 +10,7 @@
  * ({@link installFullPreferences}).
  *
  * Post-quantum protection is *not* in this format. It lives in Gossip's own
- * envelope (SPEC.md §2.5) and is opt-in per conversation, because mixing an
+ * envelope (SPEC.md §2.2) and is opt-in per conversation, because mixing an
  * experimental wire format into mail that must interoperate with the rest of
  * the world would make Gossip a worse PGP client without making it a better
  * one.
@@ -77,6 +77,11 @@ export {
   type ImportedContactKey,
   type ImportedIdentity,
 } from "./keyimport.js";
+
+// Reading armored keys into the parsed shapes the message API takes —
+// the vault stores armor, `decrypt` wants parsed keys (SPEC.md §5.1).
+export { readPrivate, readPublic } from "./keyread.js";
+export type { PrivateKey, PublicKey } from "openpgp";
 
 // Cross-certification: the PGP identity key vouches for the Gossip bundle.
 export {
