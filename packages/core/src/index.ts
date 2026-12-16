@@ -161,6 +161,18 @@ export {
   type VerificationGate,
 } from "./sendpolicy.js";
 
+// Message-format detection (SPEC.md §2.5).
+export {
+  GOSSIP_MESSAGE_BEGIN,
+  GOSSIP_MESSAGE_END,
+  PGP_MESSAGE_BEGIN,
+  PGP_MESSAGE_END,
+  detectMessage,
+  type DetectedBlock,
+  type MessageDetection,
+  type MessageFormat,
+} from "./detect.js";
+
 // Encoding helpers.
 export { base64Decode, base64Encode } from "./base64.js";
 export {

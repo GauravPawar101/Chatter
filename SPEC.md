@@ -192,6 +192,36 @@ key material is touched.
   may throw only `ParseError`; `test/fuzz-parser.test.ts` drives both with
   fast-check and fails if any other exception escapes.
 
+### 2.5 Identifying a message's format
+
+Before the reading path can decrypt anything it must know which format
+it is looking at: the OpenPGP default (`-----BEGIN PGP MESSAGE-----`,
+the common case) or a Gossip envelope (`-----BEGIN GOSSIP MESSAGE-----`,
+§2.3). `detectMessage` in `@gossip/core` answers that question over raw
+message text, and it deliberately does the *least* work that can be
+called an answer:
+
+- **Locate, never parse.** It finds the earliest `BEGIN` delimiter of
+  either kind and looks for the matching `END` of that same kind after
+  it. No base64, no packets, no verification — those belong to the
+  parsers of §2.3 and `packages/openpgp`, which run only once a format
+  is known. The PGP delimiters are plain text constants in core: core
+  has no `openpgp` dependency and gains no PGP knowledge beyond these
+  two strings.
+- **Three answers, not two.** `encrypted` (a complete block, with the
+  exact text and offsets so the caller can lift it out verbatim),
+  `truncated` (a `BEGIN` with no matching `END` — the reading path
+  warns rather than rendering raw ciphertext as if it were plain), and
+  `none`. A message that quotes an old ciphertext *and* contains a
+  complete block is `encrypted`: it really is a block, and decrypting
+  it is correct.
+- **Earliest wins.** If both formats appear, the first `BEGIN` is the
+  message's own ciphertext; later ones are quoted history.
+- **Errors:** a non-string input is `ParseError` — a caller bug. A
+  string of anything at all, hostile or malformed, produces one of the
+  three answers and never throws: detection runs over arbitrary
+  third-party text on every message the user opens.
+
 ## 3. Architecture
 
 ```
