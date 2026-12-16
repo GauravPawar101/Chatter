@@ -161,6 +161,14 @@ export {
   type VerificationGate,
 } from "./sendpolicy.js";
 
+// Compose settings (SPEC.md §7.6).
+export {
+  DEFAULT_COMPOSE_SETTINGS,
+  assertSignedWhenEncrypted,
+  validateComposeSettings,
+  type ComposeSettings,
+} from "./composesettings.js";
+
 // Message-format detection (SPEC.md §2.5).
 export {
   GOSSIP_MESSAGE_BEGIN,

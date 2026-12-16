@@ -898,6 +898,61 @@ message:
 - **The badge never claims more than was proven**: a missing or
   failed signature is `unverified`, never a silent pass.
 
+### 7.6 Compose: settings, format choice, fail-closed send
+
+The compose overlay's job is narrow: produce ciphertext for Gmail's
+fields and never let plaintext reach a draft or the network. Every
+decision it makes is a pure function in core (`composesettings.ts`,
+`composepolicy.ts`), so the tables below are the implementation.
+
+**Compose settings** — defaults frozen, unknown values refused
+(`CryptoError`, §7.2; never clamped):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `encryptSubject` | **on** | The subject is folded into the encrypted payload; Gmail's subject field is never handed plaintext |
+| `signature` | **on** | Sign the message — see the always-on rule below |
+| `encryptByDefault` | **on** | Pinned recipients get encryption offered by default |
+| `blockUnpinned` | **on** | Any recipient Gossip has no pin for blocks the send |
+
+- **The overlay only ever sends ciphertext.** Plaintext lives in
+  overlay state while the user types; Gmail's body and subject fields
+  receive ciphertext or nothing, and an abandoned compose leaves
+  nothing behind (deliverable: *no plaintext in Gmail drafts*). A
+  message the user chooses *not* to encrypt is not a Gossip send —
+  the overlay declines and the user is back in Gmail's own compose,
+  outside this path. There is no plaintext fallback *through Gossip*,
+  silent or otherwise.
+- **Sign-then-encrypt is unconditional (§2).** The `signature` toggle
+  exists in the interface, but the gate refuses
+  `signature: false` + encryption with `CryptoError` — an encrypted
+  message Gossip sends is always signed, and no setting produces an
+  unsigned encrypted message.
+- **The format of a message is the strongest every recipient can
+  open.** Per recipient, §7.4's `sendProtection` answers; then:
+  any recipient's `refuse` refuses the *whole* send, naming that
+  recipient and the reason; if every recipient would get the
+  post-quantum envelope, that is the format; otherwise the message
+  goes OpenPGP, with `downgraded: true` whenever *some* recipient
+  individually could have had the envelope (a group forcing one
+  recipient's format down is shown, never silent), and no flag when
+  nobody in the group could use it anyway (all classical-only or
+  classical by choice).
+- **No silent algorithm substitution.** The per-format algorithm
+  picks come from the §2 registries only. A recipient whose published
+  preferences cannot accept the chosen cipher produces an error
+  *naming the recipient and the cipher* before anything is written —
+  the pick is refused, never replaced.
+- **Self-copy is a recipient.** The sender's own address is appended
+  to every send with the sender's own key material, so the sent copy
+  is one the sender can open — one ciphertext, every recipient's key
+  wrapped (§2.2), self included.
+- **`blockUnpinned` is the fail-closed default**: a recipient with
+  no pin refuses the send *before* any encryption runs, with an error
+  naming the address. Turning it off re-enables sends to unpinned
+  recipients, and §7.4's verification gate still warns or blocks per
+  its own settings — the two settings answer different questions.
+
 ## 8. Local search index (opt-in)
 
 Gmail's DOM only exposes messages you open, so the index fills as you read mail. A background crawl would need the Gmail API, which is out of scope for v1. The index lives in IndexedDB, encrypted under a key derived from your passphrase, with a side panel for search. Results link back to the Gmail thread.
