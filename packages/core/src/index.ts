@@ -173,6 +173,22 @@ export {
   type MessageFormat,
 } from "./detect.js";
 
+// Reading-path decisions (SPEC.md §7.5).
+export {
+  DEFAULT_READING_MODE,
+  readingDecision,
+  signatureBadge,
+  type ReadAction,
+  type ReadReason,
+  type ReadingDecision,
+  type ReadingInput,
+  type ReadingMode,
+  type SignatureBadge,
+  type SignatureBadgeInput,
+  type SignatureState,
+  type ThreadChoice,
+} from "./reading.js";
+
 // Encoding helpers.
 export { base64Decode, base64Encode } from "./base64.js";
 export {

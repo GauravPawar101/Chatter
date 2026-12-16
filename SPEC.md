@@ -819,6 +819,68 @@ allows a **classical fallback**:
 Settings validation is unchanged (§7.2): an invalid setting is
 `CryptoError`, never clamped — a gate reading garbage must not open.
 
+### 7.5 Reading a message: banner decisions and the signature badge
+
+Every encrypted message the user opens produces two decisions: *do I
+decrypt this now, or ask?* and *what does the user need to see about
+who sent it?* Both are pure functions in core (`reading.ts`), so the
+content script only renders what they answer.
+
+**`readingDecision(input)`** — the §5 Reading setting, the remembered
+per-thread choice, and the sender's verification state:
+
+| mode | thread choice | contact verified | action | reason |
+| --- | --- | --- | --- | --- |
+| `never` | any | any | `leave-plain` | `mode-never` |
+| `banner` | `decrypt` | any | `auto-decrypt` | `thread-choice` |
+| `banner` | `plain` | any | `leave-plain` | `thread-choice` |
+| `banner` | none | any | `show-banner` | `mode-banner` |
+| `auto-verified` | `decrypt` | any | `auto-decrypt` | `thread-choice` |
+| `auto-verified` | `plain` | any | `leave-plain` | `thread-choice` |
+| `auto-verified` | none | yes | `auto-decrypt` | `verified-contact` |
+| `auto-verified` | none | no | `show-banner` | `unverified-contact` |
+
+- **The three modes** (§5 "Reading"): `banner` (default) asks on every
+  message; `auto-verified` decrypts verified contacts on its own and
+  asks about everyone else; `never` is a kill switch — Gossip neither
+  decrypts nor offers to, and the message is left exactly as Gmail
+  rendered it.
+- **`never` beats a remembered thread choice.** A click from last week
+  must not override a switch the user threw this week; everywhere
+  else, the thread choice wins over the mode, which is what "remember
+  choice per thread" means.
+- **A corrupt remembered choice is never "decrypt".** Storage that
+  holds a value which is not one of the two names is treated as *no*
+  memory: the worst case is the banner reappearing. No corrupted byte
+  can cause an automatic decrypt.
+- **`show-banner`** renders the Decrypt / Leave plain actions;
+  **`auto-decrypt`** renders plaintext straight into the sandboxed
+  iframe (§3 — the content script never sees it); **`leave-plain`**
+  touches nothing.
+- An unknown *mode* is `CryptoError` (§7.2): a security setting is
+  refused, never defaulted into a permissive answer.
+
+**`signatureBadge(input)`** — what the user is owed next to the
+message:
+
+| bundle | signature | contact verified | badge |
+| --- | --- | --- | --- |
+| no | any | any | `classical-only` |
+| yes | valid | yes | `identity-signed` |
+| yes | valid | no | `unverified` |
+| yes | invalid or absent | any | `unverified` |
+
+- **`classical-only` is permanent** (§4.6): a contact with no Gossip
+  bundle sends mail that can never carry a Gossip identity signature —
+  no setting clears it, and no signature state changes it.
+- **A valid signature from a not-yet-verified contact is still
+  `unverified`.** The signature proves the message was made by the key
+  in the pin; it cannot prove the pin is the right person. That proof
+  is the user comparing words (§7.3), and until they do, the badge
+  says so — this is the TOFU gap made visible rather than closed.
+- **The badge never claims more than was proven**: a missing or
+  failed signature is `unverified`, never a silent pass.
+
 ## 8. Local search index (opt-in)
 
 Gmail's DOM only exposes messages you open, so the index fills as you read mail. A background crawl would need the Gmail API, which is out of scope for v1. The index lives in IndexedDB, encrypted under a key derived from your passphrase, with a side panel for search. Results link back to the Gmail thread.
