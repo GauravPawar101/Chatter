@@ -928,6 +928,25 @@ decision it makes is a pure function in core (`composesettings.ts`,
   `signature: false` + encryption with `CryptoError` — an encrypted
   message Gossip sends is always signed, and no setting produces an
   unsigned encrypted message.
+- **The payload is versioned and strict.** What the envelope wraps is
+  UTF-8 JSON `{"v":1,"subject":…,"body":…}`; `subject` is present
+  only when `encryptSubject` folded it in. Decoding refuses anything
+  else with `ParseError` — wrong version, missing or non-string body,
+  wrong-typed subject, or any property this build does not know —
+  because a payload that cannot be read *exactly* is not a message
+  (§7.2). With the subject toggle off, the subject never enters the
+  payload or the ciphertext: it travels as plaintext only in the
+  subject line the user chose to leave plain, and the compose UI must
+  show that choice. The overlay owns both fields until send and never
+  writes the body — or the subject — into Gmail's draft, so Gossip
+  itself never creates a plaintext draft.
+- **`sealCompose` wraps one message key for every resolved recipient**
+  (§2.2 `recipientKeys`): the key count must equal the decision's
+  recipient rows, or the seal is refused by count — a row without a
+  wrap would be a recipient who silently cannot read the mail. A
+  decision that chose OpenPGP is refused with an error naming
+  `@gossip/openpgp`: sealing a format the decision did not choose is
+  the same substitution §7.6 forbids for algorithms.
 - **The format of a message is the strongest every recipient can
   open.** Per recipient, §7.4's `sendProtection` answers; then:
   any recipient's `refuse` refuses the *whole* send, naming that

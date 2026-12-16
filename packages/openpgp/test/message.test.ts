@@ -185,6 +185,24 @@ describe("algorithm choice", () => {
       }),
     ).rejects.toBeInstanceOf(CryptoError);
 
+    // The refusal names *both* parties to the disagreement (SPEC.md
+    // §7.6): the cipher that will not fly and the recipient who did
+    // not advertise it — an error that just said "encryption failed"
+    // would leave the user to guess whom to ask.
+    const refused = await encrypt({
+      plaintext: "this would be unreadable to them",
+      recipients: narrow,
+      profile: { symmetric: "twofish" },
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(CryptoError);
+    expect(refused instanceof Error ? refused.message : "").toContain("twofish");
+    expect(refused instanceof Error ? refused.message : "").toContain(
+      "foreign@example.com",
+    );
+
     // ...but the default profile is one every implementation accepts.
     const ok = await encrypt({
       plaintext: "this they can open",

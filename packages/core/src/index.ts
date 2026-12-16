@@ -179,6 +179,17 @@ export {
   type ResolvedRecipient,
 } from "./composepolicy.js";
 
+// The compose payload and the group seal (SPEC.md §7.6).
+export {
+  decodeComposePayload,
+  encodeComposePayload,
+  openCompose,
+  sealCompose,
+  type ComposePayload,
+  type EncodedComposePayload,
+  type SealComposeInput,
+} from "./composecrypto.js";
+
 // Message-format detection (SPEC.md §2.5).
 export {
   GOSSIP_MESSAGE_BEGIN,
