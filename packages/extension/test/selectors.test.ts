@@ -48,6 +48,15 @@ const SOURCES = import.meta.glob("../src/**/*.ts", {
 const FIXTURE_PATH = "./fixtures/gmail-conversation.html";
 const SYNTHETIC_MARKER = "SYNTHETIC GMAIL SNAPSHOT";
 
+/**
+ * How the isolation check matches a Gmail token in a source file:
+ * whole words only, so `readingDecision` does not read as a leak of
+ * the class `gD` while `querySelector(".gD")` still does.
+ */
+function tokenPattern(token: string): RegExp {
+  return new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+}
+
 function fixtureHtml(): string {
   const html = FIXTURES[FIXTURE_PATH];
   if (typeof html !== "string") {
@@ -132,7 +141,7 @@ describe("the Gmail selector canary", () => {
         continue;
       }
       for (const token of tokens) {
-        if (content.includes(token)) {
+        if (tokenPattern(token).test(content)) {
           offenders.push(`${path} contains ${JSON.stringify(token)}`);
         }
       }
@@ -154,5 +163,21 @@ describe("the Gmail selector canary", () => {
     expect(selectorTokens("div")).toEqual([]);
     // A pseudo-class is not a Gmail class name.
     expect(selectorTokens("div.a3s:hover")).toEqual(["a3s"]);
+  });
+
+  it("matches a real leak and nothing that merely looks like one", () => {
+    // The isolation check's own canary: weakening it until it passes
+    // would defeat the one-file rule, so both directions are pinned
+    // here. `readingDecision` contains the substring `gD` (this exact
+    // false positive is why the check uses word boundaries), while a
+    // selector written into feature code must still be caught.
+    expect(tokenPattern("gD").test("readingDecision")).toBe(false);
+    expect(tokenPattern("gD").test("document.querySelector('.gD')")).toBe(true);
+    expect(tokenPattern("gD").test('element.classList.contains("gD")')).toBe(true);
+    expect(tokenPattern("a3s").test("const gossipBannerClass = 'a3s';")).toBe(true);
+    expect(tokenPattern("data-legacy-message-id").test("x.getAttribute('data-legacy-message-id')")).toBe(
+      true,
+    );
+    expect(tokenPattern("adn").test("anDmore")).toBe(false);
   });
 });
