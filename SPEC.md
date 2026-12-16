@@ -205,6 +205,8 @@ gossip/
 
 The background service worker holds unlocked keys. Content scripts never see key material; they pass ciphertext in and receive plaintext only inside the extension-owned iframe.
 
+Every Gmail DOM selector lives in `packages/extension/src/gmail/selectors.ts` — one file, no exceptions — and a canary test matches each selector against a checked-in synthetic snapshot of Gmail's markup while failing if any selector token appears in any other source file. Gmail's class names are obfuscated and change without notice (THREAT_MODEL risk #1); when they do, the fix happens in that one file and the canary forces it to happen before anything ships.
+
 ## 4. Importing existing keys
 
 OpenPGP is the default format, so a contact who has only a PGP key is the ordinary case, not an exception: encrypting to them is simply what Gossip does. What is *not* automatic is post-quantum protection for them — their key is RSA or elliptic-curve, so that mail is protected by the default OpenPGP profile and nothing more.

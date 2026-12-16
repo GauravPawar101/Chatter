@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<!--
+  SYNTHETIC GMAIL SNAPSHOT — NO REAL MAIL.
+  Hand-written markup that mirrors Gmail's conversation view: the class
+  names below (adn, a3s, aiL, h7, gD, nH) are Gmail's real obfuscated
+  names, but every address, subject, and body here is made up.
+
+  This file is the canary's contract (src/gmail/selectors.ts): the
+  selector test matches every selector in GMAIL_SELECTORS against this
+  document and fails if one stops matching. When Gmail's DOM shifts,
+  refresh the landmarks in BOTH files — the test failing loudly is the
+  point, and the marker below must survive: a real Gmail page pasted in
+  here has no marker and fails the suite.
+-->
+<html lang="en">
+  <body>
+    <div class="nH" role="main">
+      <div class="nH">
+        <!-- Message 1: OpenPGP format (the default, so the common case). -->
+        <div class="adn ads" data-legacy-message-id="synthetic-msg-0001">
+          <div class="gE iv" data-message-id="synthetic-1@example.com">
+            <h3 class="h7">Lunch on Thursday</h3>
+            <span class="gD" data-hovercard-id="alice@example.com">Alice Example</span>
+          </div>
+          <div class="a3s aiL">
+            <div>Hi — details attached.</div>
+            <div>-----BEGIN PGP MESSAGE-----</div>
+            <div>hQIMA8xY0vTestNotARealCiphertextNotARealKeyAQoQ</div>
+            <div>=AbCd</div>
+            <div>-----END PGP MESSAGE-----</div>
+          </div>
+        </div>
+
+        <!-- Message 2: Gossip envelope format (opt-in). -->
+        <div class="adn ads" data-legacy-message-id="synthetic-msg-0002">
+          <div class="gE iv" data-message-id="synthetic-2@example.com">
+            <h3 class="h7">Re: Lunch on Thursday</h3>
+            <span class="gD" data-hovercard-id="bob@example.com">Bob Example</span>
+          </div>
+          <div class="a3s aiL">
+            <div>Works for me.</div>
+            <div>-----BEGIN GOSSIP MESSAGE-----</div>
+            <div>R0NJb3kxMHwxfDQwOTYyfFh8YWJj</div>
+            <div>-----END GOSSIP MESSAGE-----</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
