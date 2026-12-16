@@ -53,6 +53,9 @@ importers:
       '@gossip/core':
         specifier: workspace:*
         version: link:../core
+      '@gossip/openpgp':
+        specifier: workspace:*
+        version: link:../openpgp
     devDependencies:
       '@types/chrome':
         specifier: ^0.1.1
