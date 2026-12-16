@@ -75,6 +75,36 @@ export function removeBanner(messageRoot: Element): boolean {
 }
 
 /**
+ * Update the badge on an existing banner — the post-decryption path,
+ * when the frame's status ack reports the signature verdict (§7.5:
+ * `identity-signed` is only ever claimed *after* a check came back
+ * valid).
+ *
+ * @returns true when a banner was present and updated; false when
+ *   there is no banner to update (the caller re-renders instead).
+ */
+export function updateBannerBadge(
+  messageRoot: Element,
+  badge: SignatureBadge,
+): boolean {
+  if (messageRoot === null || typeof messageRoot !== "object") {
+    throw new ParseError("gossip: updateBannerBadge needs a message root element");
+  }
+  if (!(BADGES as readonly string[]).includes(badge)) {
+    throw new ParseError(
+      `gossip: badge must be one of ${BADGES.join(", ")}, got ${JSON.stringify(badge)}`,
+    );
+  }
+  const span = findBanner(messageRoot)?.querySelector<HTMLElement>(`.${BADGE_CLASS}`);
+  if (span === null || span === undefined) {
+    return false;
+  }
+  span.setAttribute("data-gossip-badge", badge);
+  span.textContent = BADGE_TEXT[badge];
+  return true;
+}
+
+/**
  * Render (or re-render) the banner for one message.
  *
  * @param messageRoot - the `messageRoot` element from

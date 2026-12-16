@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 
 import { ParseError, type SignatureBadge } from "@gossip/core";
 
-import { renderBanner, findBanner, removeBanner } from "../src/gmail/banner";
+import { renderBanner, findBanner, removeBanner, updateBannerBadge } from "../src/gmail/banner";
 import { GMAIL_SELECTORS } from "../src/gmail/selectors";
 
 const FIXTURES = import.meta.glob("./fixtures/*.html", {
@@ -172,6 +172,30 @@ describe("renderBanner", () => {
     decrypt.click();
     expect(decrypted).toBe(2);
     expect(leftPlain).toBe(1);
+  });
+
+  it("updates the badge in place and reports when there is nothing to update", () => {
+    const doc = document();
+    const root = messageRoots(doc)[0];
+    if (root === undefined) {
+      throw new Error("fixture lost its messages");
+    }
+    // No banner yet: nothing to update, and the caller must be able
+    // to tell (it re-renders instead of silently doing nothing).
+    expect(updateBannerBadge(root, "unverified")).toBe(false);
+
+    renderBanner(root, { badge: "unverified", ...handlers() });
+    // The post-decryption path: a valid verdict upgrades the badge
+    // (§7.5 — identity-signed only after a check).
+    expect(updateBannerBadge(root, "identity-signed")).toBe(true);
+    const span = root.querySelector(".gossip-badge");
+    expect(span?.getAttribute("data-gossip-badge")).toBe("identity-signed");
+    expect(span?.textContent).toBe("Identity-signed");
+    // Exactly one banner, badge updated rather than re-created.
+    expect(root.querySelectorAll(".gossip-banner").length).toBe(1);
+
+    expect(() => updateBannerBadge(root, "trusted" as never)).toThrow(ParseError);
+    expect(() => updateBannerBadge(null as never, "unverified")).toThrow(ParseError);
   });
 
   it("replaces rather than stacks, and removes cleanly", () => {

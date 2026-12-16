@@ -237,6 +237,8 @@ The background service worker holds unlocked keys. Content scripts never see key
 
 Every Gmail DOM selector lives in `packages/extension/src/gmail/selectors.ts` — one file, no exceptions — and a canary test matches each selector against a checked-in synthetic snapshot of Gmail's markup while failing if any selector token appears in any other source file. Gmail's class names are obfuscated and change without notice (THREAT_MODEL risk #1); when they do, the fix happens in that one file and the canary forces it to happen before anything ships.
 
+The frame boundary is narrow on purpose. The iframe is `sandbox="allow-scripts"` **without** `allow-same-origin`, so it runs at an opaque origin: the content script that created it cannot read back anything the renderer writes, and plaintext exists only inside. Traffic crosses as `postMessage` in exactly two shapes — `gossip-decrypt-request` (ciphertext the content script already read off the page, plus the format from §2.5) in, `gossip-decrypt-status` out. The status carries a message id, an outcome, an optional failure reason, and an optional **signature verdict** (`valid`/`invalid`) — a verdict bit, never message content. That verdict is the only path by which a badge may become `identity-signed` (§7.5): the content script recomputes the badge from it without ever seeing the plaintext it is about.
+
 ## 4. Importing existing keys
 
 OpenPGP is the default format, so a contact who has only a PGP key is the ordinary case, not an exception: encrypting to them is simply what Gossip does. What is *not* automatic is post-quantum protection for them — their key is RSA or elliptic-curve, so that mail is protected by the default OpenPGP profile and nothing more.

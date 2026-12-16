@@ -93,3 +93,44 @@ export function selectorTokens(selector: string): string[] {
   }
   return [...tokens];
 }
+
+/**
+ * The thread id for a message root — Gmail's own stable attribute.
+ *
+ * This reads the attribute *here*, not in `reader.ts`, because the
+ * attribute name is Gmail DOM knowledge and the one-file rule (the
+ * canary) checks every other source file for it. When Gmail renames
+ * the attribute, this function and the `messageRoot` selector are the
+ * only places to fix.
+ *
+ * @returns the id, or null when the element is not a message root —
+ *   a caller that passes the wrong element gets "no thread", never an
+ *   exception it might swallow into a wrong-but-plausible id.
+ */
+export function threadIdOf(messageRoot: Element): string | null {
+  if (messageRoot === null || typeof messageRoot !== "object") {
+    return null;
+  }
+  return messageRoot.getAttribute("data-legacy-message-id");
+}
+
+/**
+ * The sender's address for a message root — the chip Gmail renders
+ * with the hovercard id. Like {@link threadIdOf}, the Gmail attribute
+ * lives here so the isolation check keeps holding.
+ *
+ * @returns the address, or null when the chip is missing or empty —
+ *   an unknown sender must look like an unknown sender to the contact
+ *   lookup, never like the empty string matching some stored entry.
+ */
+export function senderAddressOf(messageRoot: Element): string | null {
+  if (messageRoot === null || typeof messageRoot !== "object") {
+    return null;
+  }
+  const chip = messageRoot.querySelector(GMAIL_SELECTORS.senderAddress);
+  if (chip === null) {
+    return null;
+  }
+  const address = chip.getAttribute("data-hovercard-id");
+  return address === null || address === "" ? null : address;
+}
