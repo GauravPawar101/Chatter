@@ -933,11 +933,17 @@ decision it makes is a pure function in core (`composesettings.ts`,
   any recipient's `refuse` refuses the *whole* send, naming that
   recipient and the reason; if every recipient would get the
   post-quantum envelope, that is the format; otherwise the message
-  goes OpenPGP, with `downgraded: true` whenever *some* recipient
-  individually could have had the envelope (a group forcing one
-  recipient's format down is shown, never silent), and no flag when
-  nobody in the group could use it anyway (all classical-only or
-  classical by choice).
+  goes OpenPGP, with `downgraded: true` whenever *some external
+  recipient* individually could have had the envelope (a group
+  forcing a recipient's format down is shown, never silent), and no
+  flag when nobody in the group could use it anyway (all
+  classical-only or classical by choice). **Self is excluded from the
+  downgrade flag** — the sender chose the group, and their own
+  capability is not a loss the flag reports — but not from the format
+  vote: a self-copy that cannot be opened is still a failed send.
+  Per-recipient rows report what that recipient *actually gets* (the
+  message's format), not their individual vote — the vote decides
+  the format, the row describes the wire.
 - **No silent algorithm substitution.** The per-format algorithm
   picks come from the §2 registries only. A recipient whose published
   preferences cannot accept the chosen cipher produces an error

@@ -169,6 +169,16 @@ export {
   type ComposeSettings,
 } from "./composesettings.js";
 
+// The compose send decision (SPEC.md §7.6).
+export {
+  composeDecision,
+  type ComposeDecision,
+  type ComposeInput,
+  type ComposeRecipient,
+  type ComposeRefusalReason,
+  type ResolvedRecipient,
+} from "./composepolicy.js";
+
 // Message-format detection (SPEC.md §2.5).
 export {
   GOSSIP_MESSAGE_BEGIN,
