@@ -861,6 +861,17 @@ per-thread choice, and the sender's verification state:
   touches nothing.
 - An unknown *mode* is `CryptoError` (§7.2): a security setting is
   refused, never defaulted into a permissive answer.
+- **Persistence** (`settings.ts` in the extension): the mode and the
+  per-thread choices live in extension storage behind a synchronous
+  cache. An *absent* mode is the §5 default (`banner`); a
+  *present-but-corrupt* one is `CryptoError` — absence and corruption
+  are different facts, and clamping the second to the first would
+  hide tampering behind a lucky default. Thread choices are written
+  through memory and storage: a failed write keeps the click for the
+  current page load and reports the error, so a lost write fails
+  toward the banner reappearing next load, never toward an automatic
+  decrypt. Stored choice values that are not exactly `decrypt` or
+  `plain` are dropped on load — corrupt memory is no memory.
 
 **`signatureBadge(input)`** — what the user is owed next to the
 message:
