@@ -2,13 +2,14 @@
  * The Gmail DOM canary (THREAT_MODEL.md risk #1, SPEC.md §3).
  *
  * Gmail's obfuscated class names change without notice, and every
- * reading-path feature is built on top of them. This suite is the
- * early warning, in three layers:
+ * reading- and composing-path feature is built on top of them. This
+ * suite is the early warning, in three layers:
  *
  * 1. **Every selector matches the checked-in snapshot.** The snapshot
- *    (`fixtures/gmail-conversation.html`) is the contract: when a
- *    refreshed snapshot stops matching, the canary fails loudly and
- *    the selectors must be re-derived before anything ships on them.
+ *    (`fixtures/*.html` — conversation *and* compose markup) is the
+ *    contract: when a refreshed snapshot stops matching, the canary
+ *    fails loudly and the selectors must be re-derived before
+ *    anything ships on them.
  * 2. **The snapshot is synthetic.** It carries a marker, and a real
  *    Gmail page pasted in by accident has none — so real user mail can
  *    never quietly become a fixture (AGENTS.md §1.1).
@@ -18,8 +19,9 @@
  *    nowhere else.
  *
  * The layers are deliberately independent: a selector that drifts fails
- * (1), a fixture that gets replaced fails (2), and a class name that
- * escapes into feature code fails (3) — each with its own message.
+ * (1), a fixture that gets replaced fails (2), and a class name or
+ * attribute clause that escapes into feature code fails (3) — each
+ * with its own message.
  */
 
 import { JSDOM } from "jsdom";
@@ -51,10 +53,17 @@ const SYNTHETIC_MARKER = "SYNTHETIC GMAIL SNAPSHOT";
 /**
  * How the isolation check matches a Gmail token in a source file:
  * whole words only, so `readingDecision` does not read as a leak of
- * the class `gD` while `querySelector(".gD")` still does.
+ * the class `gD` while `querySelector(".gD")` still does. Attribute
+ * clauses (`role="dialog"`) end in a quote, where a trailing `\b`
+ * would never match — boundaries are applied only at ends that are
+ * word characters, so quoted clauses degrade to exact substrings
+ * (still precise: the value is the distinctive half).
  */
 function tokenPattern(token: string): RegExp {
-  return new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const lead = /^\w/.test(token) ? "\\b" : "";
+  const trail = /\w$/.test(token) ? "\\b" : "";
+  return new RegExp(`${lead}${escaped}${trail}`);
 }
 
 function fixtureHtml(): string {
@@ -82,7 +91,7 @@ describe("the Gmail selector canary", () => {
     // broke: a per-selector `expect` would stop at the first miss and
     // hide the rest.
     expect(missed).toEqual([]);
-    expect(GMAIL_SELECTOR_NAMES.length).toBeGreaterThanOrEqual(5);
+    expect(GMAIL_SELECTOR_NAMES.length).toBeGreaterThanOrEqual(11);
   });
 
   it("finds both messages and both ciphertext formats in the snapshot", () => {
@@ -115,6 +124,45 @@ describe("the Gmail selector canary", () => {
     expect(addresses).toContain("bob@example.com");
   });
 
+  it("finds the compose window's landmarks inside the dialog", () => {
+    const document = fixtureDocument();
+    const dialog = document.querySelector(GMAIL_SELECTORS.composeRoot);
+    expect(dialog).not.toBeNull();
+    if (dialog === null) {
+      return;
+    }
+    // Every landmark the overlay reads is inside the dialog — the
+    // selectors are unscoped (§3), so *this* scoping is the contract
+    // the compose code must copy.
+    expect(dialog.querySelector(GMAIL_SELECTORS.composeTo)).not.toBeNull();
+    expect(dialog.querySelector(GMAIL_SELECTORS.composeSubject)).not.toBeNull();
+    expect(dialog.querySelector(GMAIL_SELECTORS.composeBody)).not.toBeNull();
+    expect(dialog.querySelector(GMAIL_SELECTORS.composeSend)).not.toBeNull();
+    const chips = dialog.querySelectorAll(GMAIL_SELECTORS.composeRecipient);
+    expect(chips.length).toBe(2);
+    const chipAddresses = [...chips].map(
+      (chip) => chip.getAttribute("data-hovercard-id"),
+    );
+    expect(chipAddresses).toEqual(["carol@example.com", "me@example.com"]);
+
+    // The converse, and the bug this pins: no conversation landmark
+    // is reachable through the dialog, and no conversation selector
+    // matches compose markup. A To-field chip must never read as a
+    // message sender (it carries the attribute but not `gD`), and the
+    // reading path must never banner the compose body.
+    expect(dialog.querySelector(GMAIL_SELECTORS.messageRoot)).toBeNull();
+    expect(dialog.querySelector(GMAIL_SELECTORS.subject)).toBeNull();
+    expect(dialog.querySelector(GMAIL_SELECTORS.messageBody)).toBeNull();
+    expect(dialog.querySelector(GMAIL_SELECTORS.senderAddress)).toBeNull();
+    const body = document.querySelector(GMAIL_SELECTORS.composeBody);
+    expect(body?.closest(GMAIL_SELECTORS.messageRoot)).toBeNull();
+    expect(body?.classList.contains("a3s")).toBe(false);
+    // And the conversation side stays clean: the send button and the
+    // subject input are not message subjects or bodies.
+    const send = document.querySelector(GMAIL_SELECTORS.composeSend);
+    expect(send?.closest(GMAIL_SELECTORS.messageRoot)).toBeNull();
+  });
+
   it("keeps the snapshot synthetic — no real mail can pass as a fixture", () => {
     // A real Gmail page has no marker comment: pasting one in fails
     // this test instead of silently committing user mail.
@@ -134,6 +182,12 @@ describe("the Gmail selector canary", () => {
     expect(tokens.size).toBeGreaterThan(0);
     expect(tokens).toContain("adn");
     expect(tokens).toContain("data-legacy-message-id");
+    // Compose landmarks flow through the same derivation — a valued
+    // attribute keeps its whole clause, value included.
+    expect(tokens).toContain("role=\"dialog\"");
+    expect(tokens).toContain("name=\"subjectbox\"");
+    expect(tokens).toContain("aria-label=\"Message Body\"");
+    expect(tokens).toContain("aria-label^=\"Send\"");
 
     const offenders: string[] = [];
     for (const [path, content] of Object.entries(SOURCES)) {
@@ -163,6 +217,17 @@ describe("the Gmail selector canary", () => {
     expect(selectorTokens("div")).toEqual([]);
     // A pseudo-class is not a Gmail class name.
     expect(selectorTokens("div.a3s:hover")).toEqual(["a3s"]);
+    // A valued attribute keeps its whole clause — the value is the
+    // Gmail-specific half (`subjectbox`, `Message Body`), while the
+    // bare name alone would flag web vocabulary every file may use.
+    expect(selectorTokens('div[role="dialog"]')).toEqual(['role="dialog"']);
+    expect(selectorTokens('input[name="subjectbox"]')).toEqual([
+      'name="subjectbox"',
+    ]);
+    expect(selectorTokens('[aria-label^="Send"]')).toEqual([
+      'aria-label^="Send"',
+    ]);
+    expect(selectorTokens('[data-hovercard-id]')).toEqual(["data-hovercard-id"]);
   });
 
   it("matches a real leak and nothing that merely looks like one", () => {
@@ -179,5 +244,28 @@ describe("the Gmail selector canary", () => {
       true,
     );
     expect(tokenPattern("adn").test("anDmore")).toBe(false);
+
+    // Attribute clauses: an exact copy of the selector is caught —
+    // even though the token ends in a quote, where a trailing `\b`
+    // would never fire — while the same attributes used generically
+    // (a different value, or `setAttribute`'s two-argument form) are
+    // not Gmail knowledge and must not trip the check.
+    expect(
+      tokenPattern('role="dialog"').test("root.querySelector('[role=\"dialog\"]')"),
+    ).toBe(true);
+    expect(tokenPattern('role="dialog"').test('div role="main"')).toBe(false);
+    expect(
+      tokenPattern('aria-label="Message Body"').test(
+        "root.querySelector('[aria-label=\"Message Body\"]')",
+      ),
+    ).toBe(true);
+    expect(
+      tokenPattern('aria-label="Message Body"').test(
+        'banner.setAttribute("aria-label", "Gossip message controls")',
+      ),
+    ).toBe(false);
+    expect(
+      tokenPattern('role="button"').test('banner.setAttribute("role", "button")'),
+    ).toBe(false);
   });
 });

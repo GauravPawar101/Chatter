@@ -1,9 +1,14 @@
 <!DOCTYPE html>
 <!--
   SYNTHETIC GMAIL SNAPSHOT — NO REAL MAIL.
-  Hand-written markup that mirrors Gmail's conversation view: the class
-  names below (adn, a3s, aiL, h7, gD, nH) are Gmail's real obfuscated
-  names, but every address, subject, and body here is made up.
+  Hand-written markup that mirrors Gmail's conversation view AND its
+  compose dialog: the class names below (adn, a3s, aiL, h7, gD, nH)
+  are Gmail's real obfuscated names, and the compose landmarks use
+  Gmail's documented stable attributes (role="dialog",
+  aria-label="To recipients", name="subjectbox",
+  aria-label="Message Body", aria-label^="Send", and
+  data-hovercard-id on recipient chips) — every address, subject, and
+  body here is made up.
 
   This file is the canary's contract (src/gmail/selectors.ts): the
   selector test matches every selector in GMAIL_SELECTORS against this
@@ -42,6 +47,31 @@
             <div>-----BEGIN GOSSIP MESSAGE-----</div>
             <div>R0NJb3kxMHwxfDQwOTYyfFh8YWJj</div>
             <div>-----END GOSSIP MESSAGE-----</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- The compose window: the overlay's landmarks (SPEC.md §7.6).
+           Recipient chips carry data-hovercard-id like senders do, but
+           no gD class — senderAddressOf must not read a To-field chip
+           as a message sender. -->
+      <div class="nH" role="dialog" aria-label="New Message">
+        <div class="M9">
+          <div class="wO">
+            <input aria-label="To recipients" value="" />
+            <span class="vR" data-hovercard-id="carol@example.com">Carol Example</span>
+            <span class="vR" data-hovercard-id="me@example.com">Me Example</span>
+          </div>
+          <input name="subjectbox" aria-label="Subject" value="" />
+          <div
+            class="Am Al editable LW-avf"
+            contenteditable="true"
+            g_editable="true"
+            role="textbox"
+            aria-label="Message Body"
+          ></div>
+          <div class="T-I J-J5-Ji aoO T-I-atl L3" role="button" aria-label="Send (Ctrl+Enter)" tabindex="1">
+            Send
           </div>
         </div>
       </div>

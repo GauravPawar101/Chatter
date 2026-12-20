@@ -29,9 +29,9 @@
  */
 
 /**
- * The selector table. Every key is a landmark the reading path needs;
- * `null`-free by construction, so a caller cannot forget to look
- * something up.
+ * The selector table. Every key is a landmark the reading or
+ * composing path needs; `null`-free by construction, so a caller
+ * cannot forget to look something up.
  */
 export const GMAIL_SELECTORS = Object.freeze({
   /**
@@ -61,6 +61,53 @@ export const GMAIL_SELECTORS = Object.freeze({
    * header and the content the way Gmail's own notices do.
    */
   bannerAnchor: "div.a3s",
+
+  // --- Compose window (the overlay's landmarks, SPEC.md §7.6) ---
+  // Compose markup is documented by attribute rather than obfuscated
+  // class: Gmail's ARIA labels and `name` attributes are stable
+  // because Google's own tests and screen-reader support depend on
+  // them, while compose classes churn. Feature code must scope every
+  // one of these to {@link composeRoot} — the selectors themselves
+  // are deliberately unscoped so they read as the documented
+  // landmarks they are, and an unscoped query that matches a
+  // minimized draft is a bug the compose tests own.
+
+  /**
+   * The compose dialog: Gmail keeps several stacked (minimized drafts
+   * too), so every other compose selector is queried *inside* this.
+   * `role="dialog"` is the documented stable handle.
+   */
+  composeRoot: "div[role=\"dialog\"]",
+
+  /** The To/Cc recipient entry field (`aria-label="To recipients"`). */
+  composeTo: "[aria-label=\"To recipients\"]",
+
+  /** The subject input — Gmail's own `name="subjectbox"`, long-stable. */
+  composeSubject: "input[name=\"subjectbox\"]",
+
+  /**
+   * The compose body: `aria-label="Message Body"` on the editable
+   * div (`g_editable`, `role="textbox"` in real markup — the label
+   * is the part that is documented and versioned by Google).
+   */
+  composeBody: "div[aria-label=\"Message Body\"]",
+
+  /**
+   * The send button — an `aria-label` that *starts with* `Send`
+   * (localized text follows: "Send (Ctrl+Enter)"), scoped to the
+   * dialog so a toolbar button elsewhere cannot match.
+   */
+  composeSend: "[role=\"button\"][aria-label^=\"Send\"]",
+
+  /**
+   * A committed recipient chip. Gmail puts every address the user
+   * committed to To/Cc in a chip carrying the same hovercard id
+   * attribute the conversation view uses for senders — the overlay
+   * reads recipients from chips *inside* the dialog, never from the
+   * free-text field, because only chips are addresses Gmail has
+   * accepted.
+   */
+  composeRecipient: "[data-hovercard-id]",
 });
 
 /** The keys of {@link GMAIL_SELECTORS}, for iterating in tests and UI code. */
@@ -69,11 +116,17 @@ export const GMAIL_SELECTOR_NAMES = Object.freeze(
 );
 
 /**
- * The class tokens each selector depends on, derived once from the
- * table itself so the isolation check cannot drift from the selectors
- * it guards.
+ * The class tokens and attribute clauses each selector depends on,
+ * derived once from the table itself so the isolation check cannot
+ * drift from the selectors it guards.
  *
  * `div.adn[data-legacy-message-id]` → `adn`, `data-legacy-message-id`.
+ * `div[role="dialog"]` → `role="dialog"` — an attribute with a value
+ * keeps its whole clause, because the *value* is the Gmail-specific
+ * knowledge (`subjectbox`, `Message Body`); the bare attribute name
+ * (`role`, `aria-label`) is web vocabulary any file may use, and
+ * flagging it would make the isolation check cry wolf until someone
+ * turned it off.
  */
 export function selectorTokens(selector: string): string[] {
   const tokens = new Set<string>();
@@ -84,8 +137,9 @@ export function selectorTokens(selector: string): string[] {
       tokens.add(token);
     }
   }
-  // Attribute selectors: the attribute name inside `[...]`.
-  for (const match of selector.matchAll(/\[([^\]=~]+)/g)) {
+  // Attribute clauses: everything inside `[...]`, so a valueless
+  // attribute yields its name and a valued one yields name+value.
+  for (const match of selector.matchAll(/\[([^\]]+)\]/g)) {
     const token = match[1]?.trim();
     if (token !== undefined && token !== "") {
       tokens.add(token);
