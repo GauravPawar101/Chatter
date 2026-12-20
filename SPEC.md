@@ -923,6 +923,20 @@ decision it makes is a pure function in core (`composesettings.ts`,
   the overlay declines and the user is back in Gmail's own compose,
   outside this path. There is no plaintext fallback *through Gossip*,
   silent or otherwise.
+- **The overlay enforces that mechanically, not by convention.**
+  On mount it locks Gmail's own fields (body non-editable, subject
+  read-only) so plaintext cannot be typed into anything Gmail would
+  autosave as a draft, and `dispose()` restores them for the
+  decline hand-back. Recipients are read only from committed chips
+  *inside the compose dialog* — never from the free-text field — and
+  a chip with no readable address blocks the send rather than
+  dropping a person Gmail will still mail. The rendered status is
+  built from the decision alone (addresses, modes, badges, picks,
+  refusals) and never contains subject or body text. The send order
+  is fixed: encrypt first, then write ciphertext into Gmail's
+  fields, then hand the window to Gmail — an encryptor failure
+  leaves the fields empty and shows the reason; the hand-off runs
+  only after the fields already hold ciphertext.
 - **Sign-then-encrypt is unconditional (§2).** The `signature` toggle
   exists in the interface, but the gate refuses
   `signature: false` + encryption with `CryptoError` — an encrypted

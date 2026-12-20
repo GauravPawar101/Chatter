@@ -185,6 +185,23 @@ export function senderAddressOf(messageRoot: Element): string | null {
   if (chip === null) {
     return null;
   }
+  return hovercardAddressOf(chip);
+}
+
+/**
+ * The address on any hovercard chip — senders in the conversation
+ * (§7.5) and committed recipients in the compose dialog (§7.6) carry
+ * the same Gmail attribute, so the attribute literal lives here
+ * exactly once, under the one-file rule.
+ *
+ * @returns the address, or null when the chip has no usable value —
+ *   a caller treats null as "this chip is not an address", never as
+ *   the empty string matching some stored entry.
+ */
+export function hovercardAddressOf(chip: Element): string | null {
+  if (chip === null || typeof chip !== "object") {
+    return null;
+  }
   const address = chip.getAttribute("data-hovercard-id");
   return address === null || address === "" ? null : address;
 }
