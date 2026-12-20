@@ -32,6 +32,7 @@ import {
   DEFAULT_COMPOSE_SETTINGS,
   DEFAULT_CONTACT_SETTINGS,
   ParseError,
+  decodeComposePayload,
   encodeComposePayload,
   generateIdentity,
   generateKemKeyPair,
@@ -40,7 +41,14 @@ import {
   type ComposeSettings,
   type Contact,
 } from "@gossip/core";
+import {
+  decrypt as decryptPgpMessage,
+  generateIdentityKey,
+  readPrivate,
+  readPublic,
+} from "@gossip/openpgp";
 
+import { createComposeEncryptor } from "../src/gmail/composeencrypt";
 import {
   createComposeOverlay,
   type ComposeOverlay,
@@ -609,3 +617,112 @@ function openForTest(
     senderPublicKey: SENDER.publicKey,
   });
 }
+
+describe("the production encryptor runs the whole overlay path (§7.6)", () => {
+  it("seals the overlay's request through the Gossip envelope", async () => {
+    const h = harness({
+      encrypt: createComposeEncryptor({
+        resolve: pinnedResolve,
+        self: {
+          address: "me@example.com",
+          contact: pinnedContact("me@example.com"),
+        },
+        identitySecretKey: SENDER.secretKey,
+      }),
+    });
+    h.typeMessage(PLAIN_SUBJECT, PLAIN_BODY);
+
+    const outcome = await h.overlay.send();
+    expect(outcome.kind).toBe("sent");
+
+    // The field holds armor that both rows open — chips → decision →
+    // production encryptor → Gmail field → production openers.
+    const fieldText = h.nativeBody().textContent ?? "";
+    expect(fieldText).toContain("-----BEGIN");
+    expect(openForTest(fieldText, KEM_CAROL.secretKey)).toEqual({
+      subject: PLAIN_SUBJECT,
+      body: PLAIN_BODY,
+    });
+    expect(openForTest(fieldText, KEM_ME.secretKey)).toEqual({
+      subject: PLAIN_SUBJECT,
+      body: PLAIN_BODY,
+    });
+    expect(h.nativeSubject().value).toBe("");
+    expect(h.calls.fieldsAtSend[0]?.subject).toBe("");
+    expect(h.calls.fieldsAtSend[0]?.body).not.toContain("Do not forward");
+  });
+
+  it("seals the overlay's request through the OpenPGP default", async () => {
+    const senderPgp = await generateIdentityKey({
+      name: "Me",
+      email: "me@example.com",
+    });
+    const carolPgp = await generateIdentityKey({
+      name: "Carol",
+      email: "carol@example.com",
+    });
+    const contacts = new Map<string, Contact>([
+      [
+        "carol@example.com",
+        {
+          address: "carol@example.com",
+          bundle: null,
+          pgpPublicKey: carolPgp.publicKey,
+          verified: true,
+          source: "pgp",
+        },
+      ],
+      [
+        "me@example.com",
+        {
+          address: "me@example.com",
+          bundle: null,
+          pgpPublicKey: senderPgp.publicKey,
+          verified: true,
+          source: "pgp",
+        },
+      ],
+    ]);
+    const resolve = (address: string): ComposeResolve => ({
+      contact: contacts.get(address) ?? null,
+    });
+    const self = {
+      address: "me@example.com",
+      contact: contacts.get("me@example.com") ?? null,
+    };
+    const h = harness({
+      resolve,
+      self,
+      encrypt: createComposeEncryptor({
+        resolve,
+        self,
+        pgpSigningKey: await readPrivate(senderPgp.privateKey),
+      }),
+    });
+    h.typeMessage(PLAIN_SUBJECT, PLAIN_BODY);
+
+    const outcome = await h.overlay.send();
+    expect(outcome.kind).toBe("sent");
+    if (outcome.kind !== "sent") {
+      return;
+    }
+    // Nobody in the group has a Gossip bundle: the vote picked the
+    // default format, and the overlay said so (§7.6).
+    expect(outcome.format).toBe("openpgp");
+    expect(h.statusRegion().textContent).toContain("Format: OpenPGP");
+
+    const fieldText = h.nativeBody().textContent ?? "";
+    expect(h.calls.fieldsAtSend[0]?.body).toContain("-----BEGIN PGP MESSAGE");
+    expect(h.calls.fieldsAtSend[0]?.body).not.toContain("Do not forward");
+    const opened = await decryptPgpMessage({
+      armored: fieldText,
+      privateKey: await readPrivate(carolPgp.privateKey),
+      verificationKeys: await readPublic(senderPgp.publicKey),
+    });
+    expect(opened.signed).toBe(true);
+    expect(opened.verified).toBe(true);
+    expect(
+      decodeComposePayload(new TextEncoder().encode(opened.text)),
+    ).toEqual({ subject: PLAIN_SUBJECT, body: PLAIN_BODY });
+  });
+});

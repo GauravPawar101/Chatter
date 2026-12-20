@@ -961,6 +961,20 @@ decision it makes is a pure function in core (`composesettings.ts`,
   decision that chose OpenPGP is refused with an error naming
   `@gossip/openpgp`: sealing a format the decision did not choose is
   the same substitution §7.6 forbids for algorithms.
+- **Both formats wrap the same payload, and both are signed before
+  they are encrypted.** The `gossip` format wraps the payload bytes
+  in the envelope (`sealCompose`); the `openpgp` format encrypts the
+  *same* bytes as a standard OpenPGP message to every row's
+  published key — self included — signed with the sender's own
+  OpenPGP key, so a recipient's own client opens Gossip's default
+  format exactly like any other OpenPGP mail. Key material is checked
+  per row against the *chosen* format before anything is written: a
+  row without a usable key for that format (no Gossip bundle, or no
+  published OpenPGP key) refuses the send with an error naming the
+  address, and a request whose format is not the decision's format is
+  refused as the substitution above. No signing key for the chosen
+  format refuses too — §2's sign-then-encrypt rule means an
+  encrypted message Gossip sends is signed, or it is not sent.
 - **The format of a message is the strongest every recipient can
   open.** Per recipient, §7.4's `sendProtection` answers; then:
   any recipient's `refuse` refuses the *whole* send, naming that
