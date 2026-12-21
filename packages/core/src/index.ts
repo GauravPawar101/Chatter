@@ -193,6 +193,25 @@ export {
   type ThemeSetting,
 } from "./pagesettings.js";
 
+// The encrypted local search index (SPEC.md §8).
+export {
+  INDEX_KEY_LENGTH,
+  INDEX_MAGIC,
+  INDEX_NONCE_LENGTH,
+  INDEX_SALT_LENGTH,
+  INDEX_VERSION,
+  bodyForLevel,
+  decodeIndexHeader,
+  deriveIndexKey,
+  encodeIndexHeader,
+  indexEntryExpired,
+  newIndexHeader,
+  openIndexEntry,
+  sealIndexEntry,
+  type IndexEntry,
+  type IndexHeader,
+} from "./searchindex.js";
+
 // The compose send decision (SPEC.md §7.6).
 export {
   composeDecision,

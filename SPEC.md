@@ -1088,6 +1088,40 @@ decision it makes is a pure function in core (`composesettings.ts`,
 
 Gmail's DOM only exposes messages you open, so the index fills as you read mail. A background crawl would need the Gmail API, which is out of scope for v1. The index lives in IndexedDB, encrypted under a key derived from your passphrase, with a side panel for search. Results link back to the Gmail thread.
 
+**Encrypted at rest, one seal per entry.** A header record holds a
+fresh random salt and the Argon2id cost parameters as plain JSON —
+the header is not secret, it is the *input* to the KDF, and an
+attacker holding it still has to run Argon2id over a guessed
+passphrase. The key is derived from the passphrase with that salt
+and a fixed personalization context (`gossip.search-index.v1`):
+**domain separation**, so the same passphrase that opens the vault
+derives an unrelated index key and vice versa. Every entry is sealed
+on its own — `GSIX | version | nonce | ciphertext+tag`,
+XChaCha20-Poly1305, with the store's salt bound into the tag as
+associated data. An entry grafted from another store, edited,
+truncated, or reordered fails the check. The judging property of
+the milestone follows directly: **the raw bytes in IndexedDB
+contain no plaintext** — subject, body, and thread id exist only as
+ciphertext, so stealing the database file yields nothing without
+the passphrase.
+
+**Errors keep their lanes** (§4's contract, applied here): a blob
+this format does not recognize — wrong magic, version, or length —
+is `ParseError`; a blob that is well-formed but does not open is
+`CryptoError`, and wrong passphrase, wrong store, and tampered bytes
+deliberately give the *same* answer, so the index never becomes an
+oracle for "was that the right password?".
+
+**Levels are physical, not promised.** At *subjects only* the entry
+is stored with `body: null` — no body is written for a later bug to
+leak, rather than written and merely not searched. Each entry
+carries its `indexedAt` stamp; auto-expiry (§5 Search settings)
+deletes entries past the window and never touches the mail itself.
+Manual wipe deletes every record, and is offered next to burning
+retired keys when a full-body index and auto-burn are both
+configured (§5): burning keys does not make already-indexed mail
+unreadable, so the two are wiped together.
+
 ## 9. Milestones
 
 | # | Milestone | Deliverables | Done when |
