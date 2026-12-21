@@ -555,6 +555,24 @@ different problems, and an export is written only from a profile
 that validated — this build never writes a document it would refuse
 to read.
 
+**The page itself** renders the eleven categories in the table's
+order behind one search box that narrows across all of them —
+matching labels, hints, and keywords, so a search for *rotation*
+finds the key schedule *and* the contact setting that accepts
+rotations. Every control writes through the profile's validator
+before the change is handed on: a value that fails validation is
+refused with the reason in the status line and the control reverts
+to the last good profile, so the page never emits a profile that
+does not validate. Entries that weaken the posture sit under their
+category's **Advanced**, which opens itself once one of its values
+actually differs from the default — a changed weakening setting is
+never folded out of sight. The Retired keys category states its
+mode in words — *kept (default)* or *auto-burn after N days*
+(issue #11) — and when a full-body index and auto-burn are both
+configured it carries the conflict warning: burning keys does not
+make already-indexed mail unreadable, so the index is wiped next to
+the burn.
+
 ### 5.1 The key vault
 
 Every private key Gossip holds lives in one encrypted-at-rest blob, sealed
