@@ -2,6 +2,12 @@
  * Reading settings and per-thread memory, persisted (SPEC.md §5,
  * §7.5; issue #6 deliverable 4).
  *
+ * Since issue #8 (M7) it also carries the whole §5 settings profile:
+ * `saveSettings`/`loadSettings` round-trip the export document
+ * through the same port, `loadReadingMode` reads the profile first
+ * (the page's Reading choice is the wire from UI to reader), and
+ * `overlaySettingsOf` hands the compose slices to the overlay.
+ *
  * `readingDecision` (§7.5) is a pure function of the mode and the
  * remembered thread choice; this module is where those two values
  * come *from* — an async key/value port (the extension's
@@ -27,7 +33,21 @@
  *   an automatic decrypt nobody chose.
  */
 
-import { CryptoError, DEFAULT_READING_MODE, type ReadingMode, type ThreadChoice } from "@gossip/core";
+import {
+  CryptoError,
+  DEFAULT_READING_MODE,
+  type ComposeSettings,
+  type ContactSettings,
+  type ReadingMode,
+  type ThreadChoice,
+} from "@gossip/core";
+
+import {
+  DEFAULT_SETTINGS,
+  exportSettings,
+  importSettings,
+  type GossipSettings,
+} from "../settings/model.js";
 
 /** The async key/value port both readers sit on. */
 export interface SettingsPort {
@@ -40,6 +60,12 @@ export interface SettingsPort {
 /** Storage keys, named once. */
 export const READING_MODE_KEY = "gossip.reading.mode" as const;
 export const THREAD_CHOICE_PREFIX = "gossip.thread." as const;
+/**
+ * The whole settings profile, as the §5 export document (SPEC §5:
+ * one format everywhere — the file you export is the record storage
+ * keeps).
+ */
+export const SETTINGS_PROFILE_KEY = "gossip.settings.profile" as const;
 
 const READING_MODES: readonly ReadingMode[] = Object.freeze([
   "banner",
@@ -58,12 +84,23 @@ function isReadingMode(value: unknown): value is ReadingMode {
  * Read the §5 Reading mode from storage.
  *
  * @param port - the storage port.
- * @returns the stored mode, or {@link DEFAULT_READING_MODE} when the
- *   key is absent (a fresh profile has no preference).
- * @throws {CryptoError} When the key holds a value this build does
- *   not recognize — never clamped, never defaulted (§7.2).
+ * @returns the stored mode: the profile's Reading value when a
+ *   profile is stored (§5), the legacy single-key value when only
+ *   that exists, or {@link DEFAULT_READING_MODE} when neither does.
+ * @throws {CryptoError} When a stored value is present and this build
+ *   does not recognize it — never clamped, never defaulted (§7.2).
  */
 export async function loadReadingMode(port: SettingsPort): Promise<ReadingMode> {
+  // The profile is the source of truth when it exists (§5): the
+  // settings page writes the profile, and the page's Reading choice
+  // reaches the reader through it — this is the wire from issue #8's
+  // UI to real behavior. A profile present but unreadable is refused
+  // (loadSettings throws), never quietly replaced by the legacy key.
+  const profile = await port.get(SETTINGS_PROFILE_KEY);
+  if (profile !== undefined) {
+    const settings = await loadSettings(port);
+    return settings.reading;
+  }
   const stored = await port.get(READING_MODE_KEY);
   // Absent = no preference (a fresh profile): the §5 default.
   if (stored === undefined) {
@@ -93,6 +130,73 @@ export async function saveReadingMode(
     );
   }
   await port.set(READING_MODE_KEY, mode);
+}
+
+/**
+ * Read the whole §5 settings profile from storage.
+ *
+ * @param port - the storage port.
+ * @returns the stored profile, or {@link DEFAULT_SETTINGS} when no
+ *   profile has ever been written — absence is the default profile
+ *   (§5), not a partial one.
+ * @throws {ParseError} When the stored document is not a Gossip
+ *   export (wrong file / corruption).
+ * @throws {CryptoError} When the document holds values this build
+ *   refuses to act on — present-but-unreadable is refused, never
+ *   defaulted into whatever happens to look safe (§5).
+ */
+export async function loadSettings(port: SettingsPort): Promise<GossipSettings> {
+  const stored = await port.get(SETTINGS_PROFILE_KEY);
+  if (stored === undefined) {
+    return DEFAULT_SETTINGS;
+  }
+  if (typeof stored !== "string") {
+    throw new CryptoError(
+      `gossip: stored settings profile must be the export document text, ` +
+        `got ${JSON.stringify(stored)}`,
+    );
+  }
+  // The document format is the export format (§5): validation before
+  // write means what is written is always what this build reads.
+  return importSettings(stored);
+}
+
+/**
+ * Write the whole §5 settings profile to storage.
+ *
+ * @throws {ParseError | CryptoError} When the profile does not
+ *   validate — a document this build would refuse to read is never
+ *   written, so storage cannot hold a profile the loader rejects.
+ */
+export async function saveSettings(
+  port: SettingsPort,
+  profile: GossipSettings,
+): Promise<void> {
+  // exportSettings validates before serializing (§5): the same
+  // validator the page writes through, so the round-trip is exact.
+  await port.set(SETTINGS_PROFILE_KEY, exportSettings(profile));
+}
+
+/**
+ * The bridge from a settings profile to the compose overlay's
+ * inputs (SPEC §7.6; issue #8 deliverable 1).
+ *
+ * The profile's `compose` and `contacts` slices are structurally the
+ * core's `ComposeSettings` and `ContactSettings` — same fields,
+ * same meaning — and this function is where that correspondence is
+ * asserted in types and pinned by tests, so the overlay's live
+ * checkboxes and gates read exactly the values the settings page
+ * emits. The display picks (§7.6) are presentation, computed by the
+ * overlay's caller from the format registry.
+ *
+ * @param profile - a validated profile (the page's, or
+ *   {@link loadSettings}'s output).
+ */
+export function overlaySettingsOf(profile: GossipSettings): {
+  readonly settings: ComposeSettings;
+  readonly contactSettings: ContactSettings;
+} {
+  return { settings: profile.compose, contactSettings: profile.contacts };
 }
 
 /** What a failed persistence write reports to. */

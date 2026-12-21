@@ -573,6 +573,20 @@ configured it carries the conflict warning: burning keys does not
 make already-indexed mail unreadable, so the index is wiped next to
 the burn.
 
+**Storage is the same document.** The profile the page emits is
+persisted as the §5 export document itself — the file you export is
+the record storage keeps, one format everywhere — under a single
+storage key, validated on read by the same validator the page writes
+through. Absence means the frozen default profile; a record present
+but unreadable is *refused* (ParseError for a document this build
+cannot parse, CryptoError for values it must not act on), never
+replaced wholesale by defaults or by an older key, so a corrupted
+profile cannot smuggle in a different reading of the mail. The
+reader's mode comes from the profile when one exists — the page's
+Reading choice is the wire from UI to behavior — and the compose
+overlay takes its settings and contact gates from the same loaded
+record.
+
 ### 5.1 The key vault
 
 Every private key Gossip holds lives in one encrypted-at-rest blob, sealed
