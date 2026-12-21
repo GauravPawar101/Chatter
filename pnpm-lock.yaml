@@ -60,6 +60,9 @@ importers:
       '@types/chrome':
         specifier: ^0.1.1
         version: 0.1.43
+      openpgp:
+        specifier: ^6.3.3
+        version: 6.3.3
 
   packages/openpgp:
     dependencies:
@@ -761,7 +764,6 @@ packages:
 
   /eckey-utils@0.7.14:
     resolution: {integrity: sha512-s/mENS+mMnJjDSydy0muBQQHMTWJ1nPe8EiphANZrf+lv/1u35aP9WvWHTWqCBJ21blNIurGF7UoLjtaOpoCFw==}
-    dev: false
 
   /entities@9.0.0:
     resolution: {integrity: sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==}
@@ -1267,7 +1269,6 @@ packages:
         optional: true
     dependencies:
       eckey-utils: 0.7.14
-    dev: false
 
   /optionator@0.9.4:
     resolution: {integrity: sha512-6IpQ7mKUxRcZNLIObR0hz7lxsapSSIYNZJwXPGeF0mTVqGKFIXj1DQcMoT22S3ROcLyY/rz0PWaWZ9ayWmad9g==}

@@ -20,6 +20,10 @@
  *   material *for the chosen format*, a format the decision did not
  *   choose, an unknown format, or anything that is not a send
  *   decision each refuse before any ciphertext exists.
+ * - **The pick on the wire is the registry's** (§2): the session
+ *   key read back out of an OpenPGP ciphertext and the suite header
+ *   on a Gossip envelope both name exactly what the §2 registries
+ *   default to — a silent substitution would change one of them.
  *
  * The wire assertions use space-bearing phrases: base64/armor cannot
  * carry them, so "not on the wire" cannot flake.
@@ -31,6 +35,7 @@ import {
   CryptoError,
   DEFAULT_COMPOSE_SETTINGS,
   DEFAULT_CONTACT_SETTINGS,
+  DEFAULT_SUITE,
   ParseError,
   VerificationError,
   composeDecision,
@@ -44,6 +49,7 @@ import {
   type MessageFormat,
 } from "@gossip/core";
 import {
+  DEFAULT_PROFILE,
   decrypt as decryptPgp,
   generateIdentityKey,
   readPrivate,
@@ -51,6 +57,7 @@ import {
   type GossipKeyPair,
   type PrivateKey,
 } from "@gossip/openpgp";
+import { decryptSessionKeys, readMessage } from "openpgp";
 
 import {
   createComposeEncryptor,
@@ -260,6 +267,20 @@ describe("the Gossip envelope path", () => {
     // The explicit choice, honored: the line is not in the ciphertext.
     expect(ciphertext).not.toContain("Budget numbers");
   });
+
+  it("puts the registry suite on the wire — no silent substitution (§2)", async () => {
+    // The compose layer does not choose suites: it seals with the
+    // §2 registry default. The armor header names the suite that
+    // actually went out — a round trip alone would pass even if
+    // something had been substituted, because both directions would
+    // agree on the substitution.
+    const seal = createComposeEncryptor(GOSSIP_OPTIONS);
+    const ciphertext = await seal(
+      requestFor(gossipDecision(), PLAIN_SUBJECT, PLAIN_BODY),
+    );
+
+    expect(ciphertext).toContain(`Suite: ${DEFAULT_SUITE.name}`);
+  });
 });
 
 describe("the OpenPGP default path", () => {
@@ -350,6 +371,33 @@ describe("the OpenPGP default path", () => {
       decodeComposePayload(new TextEncoder().encode(opened.text)),
     ).toEqual({ subject: null, body: PLAIN_BODY });
     expect(ciphertext).not.toContain("Budget numbers");
+  });
+
+  it("puts the registry pick on the wire — no silent substitution (§2)", async () => {
+    // The compose layer does not pick ciphers either: the default
+    // profile is the §2 registry's, the same pick the overlay
+    // displays for this format. Reading the session key back out of
+    // the ciphertext proves the pick reached the packet — a round
+    // trip alone would pass even if the engine had silently
+    // substituted, because both directions would agree on it. (The
+    // refusal for a pick a recipient will not take lives in
+    // `encrypt`'s `assertCipherAcceptable`, pinned with the
+    // recipient and cipher named in the openpgp package's tests;
+    // the compose layer never makes a pick that could trip it.)
+    const decision = await openpgpDecision();
+    const seal = createComposeEncryptor(
+      pgpOptions(await readPrivate(pgp.sender.privateKey)),
+    );
+    const ciphertext = await seal(
+      requestFor(decision, PLAIN_SUBJECT, PLAIN_BODY),
+    );
+
+    const sessionKeys = await decryptSessionKeys({
+      message: await readMessage({ armoredMessage: ciphertext }),
+      decryptionKeys: await readPrivate(pgp.carol.privateKey),
+    });
+    expect(sessionKeys[0]?.algorithm).toBe(DEFAULT_PROFILE.symmetric);
+    expect(sessionKeys[0]?.algorithm).toBe("aes256");
   });
 
   it("refuses a recipient with no OpenPGP key, naming them", async () => {
