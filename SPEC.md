@@ -863,6 +863,14 @@ per-thread choice, and the sender's verification state:
   **`auto-decrypt`** renders plaintext straight into the sandboxed
   iframe (§3 — the content script never sees it); **`leave-plain`**
   touches nothing.
+- **The frame renders the message, not the encoding.** A plaintext
+  that is the §7.6 versioned payload shows as the subject line, a
+  blank line, and the body, with line breaks preserved in the frame;
+  mail from other OpenPGP clients — and any payload shape this build
+  does not know, a future version included — renders raw, exactly as
+  it arrived. The decode is display-only and fail-safe: not exactly
+  right degrades to the whole raw message, never to a partial read,
+  never to a default.
 - An unknown *mode* is `CryptoError` (§7.2): a security setting is
   refused, never defaulted into a permissive answer.
 - **Persistence** (`settings.ts` in the extension): the mode and the

@@ -22,9 +22,12 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SUITE,
   armor,
+  encodeComposePayload,
   encrypt,
   generateKemKeyPair,
   generateSigningKeyPair,
+  sealCompose,
+  type ComposeDecision,
 } from "@gossip/core";
 import {
   encrypt as pgpEncrypt,
@@ -350,5 +353,123 @@ describe("the renderer's intake filter", () => {
     after.request(request("msg-1", "x", "gossip"));
     await stopped.idle();
     expect(after.statuses).toEqual([]);
+  });
+});
+
+describe("the frame renders the compose payload as the message (§7.6)", () => {
+  it("shows the subject and body Gossip composed; the status stays clean", async () => {
+    const sender = generateSigningKeyPair(DEFAULT_SUITE.sig);
+    const recipient = generateKemKeyPair(DEFAULT_SUITE.kem);
+    const subject = "Budget numbers — internal only";
+    const body = "The Q4 forecast says 12%. Do not forward this.";
+    const payload = encodeComposePayload({ subject, body }, true);
+    const decision: Extract<ComposeDecision, { action: "send" }> = {
+      action: "send",
+      format: "gossip",
+      recipients: [
+        {
+          address: "carol@example.com",
+          mode: "post-quantum",
+          badge: null,
+          verified: true,
+        },
+      ],
+      downgraded: false,
+      warnUnverified: false,
+    };
+    // What the compose side seals (§7.6) is what the read side shows:
+    // one `sealCompose` → one frame render, payload decoded back to
+    // the subject and body the sender typed.
+    const armored = sealCompose({
+      decision,
+      payload: payload.bytes,
+      kemPublicKeys: [recipient.publicKey],
+      signingSecretKey: sender.secretKey,
+    });
+
+    const frame = harness();
+    const handle = frame.start(
+      gossipDecryptor({
+        recipientSecretKey: recipient.secretKey,
+        senderPublicKey: sender.publicKey,
+      }),
+    );
+    frame.request(request("msg-1", armored, "gossip"));
+    await handle.idle();
+
+    expect(frame.bodyText()).toBe(`${subject}\n\n${body}`);
+    // Line breaks survive HTML's whitespace rules (§7.6) — set
+    // through the CSSOM, with no parsing surface added.
+    expect(frame.document.querySelector("p")?.style.whiteSpace).toBe(
+      "pre-wrap",
+    );
+    // The verdict travels, the message does not (§3): no status may
+    // contain what it is a verdict about.
+    expect(frame.statuses).toEqual([
+      {
+        type: DECRYPT_STATUS,
+        messageId: "msg-1",
+        status: "rendered",
+        signature: "valid",
+      },
+    ]);
+    expect(JSON.stringify(frame.statuses)).not.toContain("Budget numbers");
+    expect(JSON.stringify(frame.statuses)).not.toContain("12%");
+    handle.dispose();
+  });
+
+  it("shows only the body when the subject stayed out of the payload", async () => {
+    const sender = generateSigningKeyPair(DEFAULT_SUITE.sig);
+    const recipient = generateKemKeyPair(DEFAULT_SUITE.kem);
+    const body = "Subject left in the clear by explicit choice.";
+    const payload = encodeComposePayload({ subject: null, body }, false);
+    const envelope = encrypt(payload.bytes, [recipient.publicKey], {
+      signingSecretKey: sender.secretKey,
+      suite: DEFAULT_SUITE,
+    });
+    const armored = armor(envelope, DEFAULT_SUITE.name);
+
+    const frame = harness();
+    const handle = frame.start(
+      gossipDecryptor({
+        recipientSecretKey: recipient.secretKey,
+        senderPublicKey: sender.publicKey,
+      }),
+    );
+    frame.request(request("msg-1", armored, "gossip"));
+    await handle.idle();
+
+    // Body only — no stray blank lines where the subject would be.
+    expect(frame.bodyText()).toBe(body);
+    handle.dispose();
+  });
+
+  it("renders other clients' mail raw, line breaks intact", async () => {
+    const sender = generateSigningKeyPair(DEFAULT_SUITE.sig);
+    const recipient = generateKemKeyPair(DEFAULT_SUITE.kem);
+    // Not a payload: no version, no shape — this is what another
+    // OpenPGP client sent, and it must arrive exactly as written.
+    const plaintext = "Dear Carol,\n\nThe invoice is attached.\n— Bob";
+    const envelope = encrypt(utf8.encode(plaintext), [recipient.publicKey], {
+      signingSecretKey: sender.secretKey,
+      suite: DEFAULT_SUITE,
+    });
+    const armored = armor(envelope, DEFAULT_SUITE.name);
+
+    const frame = harness();
+    const handle = frame.start(
+      gossipDecryptor({
+        recipientSecretKey: recipient.secretKey,
+        senderPublicKey: sender.publicKey,
+      }),
+    );
+    frame.request(request("msg-1", armored, "gossip"));
+    await handle.idle();
+
+    expect(frame.bodyText()).toBe(plaintext);
+    expect(frame.document.querySelector("p")?.style.whiteSpace).toBe(
+      "pre-wrap",
+    );
+    handle.dispose();
   });
 });

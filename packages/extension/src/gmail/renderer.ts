@@ -14,6 +14,10 @@
  *   `textContent` into the frame document — never `innerHTML`, never
  *   a node the content script can reach (the frame has no
  *   `allow-same-origin`, §3).
+ * - **What is rendered is the message.** A plaintext that is the
+ *   §7.6 versioned payload shows as subject line and body; anything
+ *   else — other OpenPGP clients' mail, a payload shape this build
+ *   does not know — shows raw, exactly as it arrived (§7.6).
  * - **A failed decrypt renders nothing and clears the stage.** The
  *   body is emptied before every attempt, so a retry after a failure
  *   cannot leave a half-rendered message, and an error posts
@@ -34,6 +38,7 @@
 import {
   ParseError,
   VerificationError,
+  decodeComposePayload,
   dearmor,
   decrypt as decryptEnvelope,
 } from "@gossip/core";
@@ -169,6 +174,31 @@ function reasonOf(error: unknown): string {
 }
 
 /**
+ * What the frame shows for a decrypted message.
+ *
+ * A message Gossip composed carries the versioned payload (§7.6):
+ * decoding it turns the ciphertext back into the subject and body
+ * the sender typed — a subject line, a blank line, and the body.
+ * Mail written by other OpenPGP clients carries no payload, and
+ * neither does a payload shape this build does not know (§7.2
+ * refuses anything it cannot read *exactly*, including a future
+ * version): those decode attempts fail by construction and the
+ * plaintext is rendered raw, exactly as it arrived. The fallback is
+ * the whole message either way — never a partial read, never a
+ * default.
+ */
+function renderableText(plaintext: string): string {
+  try {
+    const payload = decodeComposePayload(new TextEncoder().encode(plaintext));
+    return payload.subject === null || payload.subject === ""
+      ? payload.body
+      : `${payload.subject}\n\n${payload.body}`;
+  } catch {
+    return plaintext;
+  }
+}
+
+/**
  * Start the frame-side protocol listener.
  *
  * @returns a handle whose `idle()` settles once all decrypts finish —
@@ -200,7 +230,13 @@ export function startRenderer(options: RendererOptions): RendererHandle {
       const outcome = await decryptor.decrypt(ciphertext, format);
       const paragraph = document.createElement("p");
       // Text, not markup — a decrypted message can contain anything.
-      paragraph.textContent = outcome.plaintext;
+      // The whitespace rule is set through the CSSOM (`style`), not
+      // through an attribute string or innerHTML: it keeps the
+      // payload's subject/body line breaks — and any other message's
+      // own line breaks — visible in the frame, with no parsing
+      // surface added.
+      paragraph.style.whiteSpace = "pre-wrap";
+      paragraph.textContent = renderableText(outcome.plaintext);
       document.body.appendChild(paragraph);
       postStatus(
         outcome.signature === "none"
