@@ -60,6 +60,9 @@ importers:
       '@types/chrome':
         specifier: ^0.1.1
         version: 0.1.43
+      fake-indexeddb:
+        specifier: ^6.2.9
+        version: 6.2.9
       openpgp:
         specifier: ^6.3.3
         version: 6.3.3
@@ -885,6 +888,11 @@ packages:
   /expect-type@1.4.0:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
+    dev: true
+
+  /fake-indexeddb@6.2.9:
+    resolution: {integrity: sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg==}
+    engines: {node: '>=18'}
     dev: true
 
   /fast-check@4.11.0:
