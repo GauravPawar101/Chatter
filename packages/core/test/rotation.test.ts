@@ -126,6 +126,18 @@ describe("rotation settings", () => {
       CryptoError,
     );
   });
+
+  it("rejects a property this build does not know (§7.2)", () => {
+    // Corrupt import, not a preference: an unknown key is refused
+    // rather than dropped, so a bad profile cannot pass for a good
+    // one with one field silently ignored.
+    expect(() =>
+      validateRotationSettings({
+        ...DEFAULT_ROTATION_SETTINGS,
+        rotateOnTuesday: true,
+      } as never),
+    ).toThrow(CryptoError);
+  });
 });
 
 describe("rotation schedule", () => {

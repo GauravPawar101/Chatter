@@ -505,7 +505,7 @@ Three presets (**Balanced** default, **Paranoid**, **Custom**) plus a searchable
 
 | Category | Examples (default in bold) |
 | --- | --- |
-| Cryptography | **Format: OpenPGP (default) / Gossip envelope**, cipher **AES-256**, hash **SHA-512**, compression **none**, key type **Ed25519 + Curve25519 (legacy)**, AEAD **off**; envelope settings (suite, KDF, padding bucket, hybrid signatures) appear only when the envelope format is selected |
+| Cryptography | **Format: OpenPGP (default) / Gossip envelope**, cipher **AES-256**, hash **SHA-512**, compression **none**, key type **Ed25519 + Curve25519 (legacy)**, AEAD **off**; envelope settings (the suite, with the KDF and padding bucket it selects shown as that suite's properties) appear only when the envelope format is selected |
 | Keys and rotation | **Rotation interval 90 days**/30/180/manual, expiry reminder **on** (7 days before due), rotate on key-change event **on** |
 | Retired keys | **Kept (default)**, grace period 14 days, auto-burn after N days *(opt-in destruction — see §6)* |
 | Contacts and trust | **Auto-accept signed rotations on**, **warn on unverified contacts on**, require verification before sending off *(default off)*, classical fallback **off**, offer post-quantum per contact **on where they have a Gossip bundle** (contacts with only a PGP key show a permanent **classical only** badge) |
@@ -532,6 +532,28 @@ by design, not settings** — no remote content is ever loaded, the
 browser always locks on close, and English is the only bundled locale
 — so they appear as statements on the page rather than as knobs that
 could be turned.
+
+**Presets are structural, not labels.** A profile *is* Balanced or
+Paranoid only if its values are exactly those presets' values — the
+classifier reads the settings, so a profile cannot claim a preset it
+does not carry, and anything else (including a Paranoid with one
+field relaxed) is **Custom**. Paranoid strengthens only: it changes
+what makes mail harder to weaken — 30-day rotation, no auto-accepted
+rotations, verification required before sending, a 5-minute lock, a
+7-day index expiry, AEAD on the default format, and the paranoid
+envelope suite — and it never changes the format (interoperability
+is the user's call, not a preset's) and never turns on retired-key
+destruction: destruction stays an explicit opt-in (§6, issue #11).
+
+**An export is a versioned JSON document** (`{"v":1,"settings":{…}}`)
+that carries every category. A file this build cannot read — not
+JSON, an unknown document property, a version it does not know — is
+refused as *input* (`ParseError`); a file whose *values* it must not
+act on is refused as *configuration* (`CryptoError`). The two
+answers differ on purpose: "wrong file" and "wrong settings" are
+different problems, and an export is written only from a profile
+that validated — this build never writes a document it would refuse
+to read.
 
 ### 5.1 The key vault
 

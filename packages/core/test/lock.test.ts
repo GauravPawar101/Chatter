@@ -65,6 +65,15 @@ describe("lock settings", () => {
     expect(() => validateLockSettings(null as never)).toThrow(CryptoError);
     expect(() => validateLockSettings(undefined as never)).toThrow(CryptoError);
   });
+
+  it("rejects a property this build does not know (§7.2)", () => {
+    expect(() =>
+      validateLockSettings({
+        idleTimeoutMs: 15 * MINUTE,
+        autoLockOnBlur: true,
+      } as never),
+    ).toThrow(CryptoError);
+  });
 });
 
 describe("session transitions", () => {

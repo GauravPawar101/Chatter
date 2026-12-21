@@ -93,6 +93,16 @@ export function validateRotationSettings(
       `rotation settings must be an object, got ${String(settings)}`,
     );
   }
+  // A property this build does not know is corruption, not a
+  // preference (§7.2) — the same refusal every other settings slice
+  // already makes: clamping an unknown key away would let a bad
+  // import pretend to be a profile.
+  const knownKeys = Object.keys(DEFAULT_ROTATION_SETTINGS);
+  for (const key of Object.keys(settings)) {
+    if (!(knownKeys as readonly string[]).includes(key)) {
+      throw new CryptoError(`unknown rotation setting ${JSON.stringify(key)}`);
+    }
+  }
   const { interval, expiryReminder, rotateOnKeyChange } = settings;
   const known =
     interval === "manual" ||

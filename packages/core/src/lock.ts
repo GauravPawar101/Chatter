@@ -67,6 +67,16 @@ export function validateLockSettings(settings: LockSettings): LockSettings {
   if (settings === null || typeof settings !== "object") {
     throw new CryptoError(`lock settings must be an object, got ${String(settings)}`);
   }
+  // Unknown property = corruption, not a preference (§7.2) — the
+  // refusal every other settings slice makes; an idle timeout that
+  // arrived alongside a key this build does not know is not a
+  // profile this build should run with.
+  const known = Object.keys(DEFAULT_LOCK_SETTINGS);
+  for (const key of Object.keys(settings)) {
+    if (!(known as readonly string[]).includes(key)) {
+      throw new CryptoError(`unknown lock setting ${JSON.stringify(key)}`);
+    }
+  }
   const { idleTimeoutMs } = settings;
   if (
     !Number.isSafeInteger(idleTimeoutMs) ||
