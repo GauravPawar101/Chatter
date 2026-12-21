@@ -517,6 +517,22 @@ Three presets (**Balanced** default, **Paranoid**, **Custom**) plus a searchable
 | Appearance | **Banner style, theme, shortcuts, language** |
 | Privacy | **Zero logging (default)**, local-only debug logs that never contain plaintext |
 
+**Every value in that table is a closed set with a frozen default and a
+fail-closed validator in core** (§7.2): an unknown property or a value
+this build does not implement is an error, never a silent clamp back to
+the default — a settings page that quietly turned a corrupt rendering
+mode into "plain text" would be making a security decision on behalf of
+whichever tampering wrote the corrupt value. Absence stays a different
+fact from corruption: a *missing* category means "no preference" and the
+default applies; a *present but unreadable* one refuses. The rotation,
+retention, contacts, reading, composing, and lock slices are the
+features' own modules; `rendering`, `appearance`, `privacy`, and the
+`search index` knobs are `pagesettings.ts`. Three entries are **fixed
+by design, not settings** — no remote content is ever loaded, the
+browser always locks on close, and English is the only bundled locale
+— so they appear as statements on the page rather than as knobs that
+could be turned.
+
 ### 5.1 The key vault
 
 Every private key Gossip holds lives in one encrypted-at-rest blob, sealed

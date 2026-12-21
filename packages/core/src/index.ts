@@ -169,6 +169,30 @@ export {
   type ComposeSettings,
 } from "./composesettings.js";
 
+// Page-level settings slices (SPEC.md §5; issue #8).
+export {
+  DEFAULT_APPEARANCE_SETTINGS,
+  DEFAULT_PRIVACY_SETTINGS,
+  DEFAULT_RENDERING_SETTINGS,
+  DEFAULT_SEARCH_SETTINGS,
+  MAX_AUTO_EXPIRE_DAYS,
+  MIN_AUTO_EXPIRE_DAYS,
+  validateAppearanceSettings,
+  validatePrivacySettings,
+  validateRenderingSettings,
+  validateSearchSettings,
+  type AppearanceSettings,
+  type BannerStyle,
+  type LinkHandling,
+  type LoggingSetting,
+  type PrivacySettings,
+  type RenderingMode,
+  type RenderingSettings,
+  type SearchIndexMode,
+  type SearchSettings,
+  type ThemeSetting,
+} from "./pagesettings.js";
+
 // The compose send decision (SPEC.md §7.6).
 export {
   composeDecision,
