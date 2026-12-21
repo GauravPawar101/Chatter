@@ -1112,6 +1112,21 @@ is `ParseError`; a blob that is well-formed but does not open is
 deliberately give the *same* answer, so the index never becomes an
 oracle for "was that the right password?".
 
+**The store refuses before it writes.** Argon2id produces a key for
+*any* passphrase, so nothing at derivation time distinguishes a typo
+from the real one — opening an existing store with a typo would
+otherwise let new entries be sealed under a key the real passphrase
+cannot open, silently losing them. Every store therefore carries a
+**verification probe**: one blob sealed under the store's key and
+written *before* the header, opened on every `openSearchIndex` —
+wrong passphrase and tampered probe are the same refusal, raised
+before a single record can be written. One entry per thread:
+re-reading a message replaces its entry, so fill-as-you-read cannot
+grow duplicates. Search opens every blob it reads and **fails
+loudly on the first one that will not open** — a partial result list
+would read as "these are all the hits". Closing the index zeroes
+the derived key; every later operation refuses.
+
 **Levels are physical, not promised.** At *subjects only* the entry
 is stored with `body: null` — no body is written for a later bug to
 leak, rather than written and merely not searched. Each entry
