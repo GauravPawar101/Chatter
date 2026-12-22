@@ -26,6 +26,7 @@ import {
   encrypt,
   generateKemKeyPair,
   generateSigningKeyPair,
+  openIndexEntry,
   sealCompose,
   type ComposeDecision,
 } from "@gossip/core";
@@ -45,6 +46,7 @@ import {
   gossipDecryptor,
   pgpDecryptor,
   startRenderer,
+  type IndexSealConfig,
   type MessageDecryptor,
 } from "../src/gmail/renderer";
 
@@ -56,7 +58,10 @@ interface Harness {
   readonly document: Document;
   readonly statuses: DecryptStatus[];
   readonly targets: string[];
-  start(decryptor: MessageDecryptor): ReturnType<typeof startRenderer>;
+  start(
+    decryptor: MessageDecryptor,
+    index?: IndexSealConfig,
+  ): ReturnType<typeof startRenderer>;
   request(payload: unknown, origin?: string): void;
   bodyText(): string;
 }
@@ -73,10 +78,11 @@ function harness(): Harness {
     document: dom.window.document,
     statuses,
     targets,
-    start: (decryptor) =>
+    start: (decryptor, index) =>
       startRenderer({
         window,
         decryptor,
+        ...(index !== undefined ? { index } : {}),
         postStatus: (status, targetOrigin) => {
           statuses.push(status);
           targets.push(targetOrigin);
@@ -99,8 +105,16 @@ function harness(): Harness {
   };
 }
 
-function request(messageId: string, ciphertext: string, format: "openpgp" | "gossip") {
-  return { type: DECRYPT_REQUEST, messageId, ciphertext, format };
+function request(
+  messageId: string,
+  ciphertext: string,
+  format: "openpgp" | "gossip",
+  identity: {
+    readonly threadId: string | null;
+    readonly subject: string | null;
+  } = { threadId: null, subject: null },
+) {
+  return { type: DECRYPT_REQUEST, messageId, ciphertext, format, ...identity };
 }
 
 describe("the renderer opens a Gossip envelope in place", () => {
@@ -172,6 +186,9 @@ describe("the renderer opens a Gossip envelope in place", () => {
         signature: "invalid",
       },
     ]);
+    // A message that never decrypted has nothing to index: no sealed
+    // entry may ride back on a failure (§8).
+    expect(frame.statuses[0]).not.toHaveProperty("indexed");
     handle.dispose();
   });
 
@@ -320,6 +337,13 @@ describe("the renderer's intake filter", () => {
     frame.request({ ...good, ciphertext: 42 });
     frame.request({ ...good, format: "rot13" });
     frame.request({ ...good, messageId: 7 });
+    // The §8 identity fields must be present and nullable — a
+    // number, or a key present with an undefined value, is a
+    // malformed request, not "no thread".
+    frame.request({ ...good, threadId: 42 });
+    frame.request({ ...good, subject: 7 });
+    frame.request({ ...good, threadId: undefined });
+    frame.request({ ...good, subject: undefined });
     frame.request(null);
     frame.request("gossip-decrypt-request");
 
@@ -470,6 +494,261 @@ describe("the frame renders the compose payload as the message (§7.6)", () => {
     expect(frame.document.querySelector("p")?.style.whiteSpace).toBe(
       "pre-wrap",
     );
+    handle.dispose();
+  });
+});
+
+describe("the renderer builds and seals the §8 index entry in the frame", () => {
+  // A fixed key and salt stand in for the background's derived pair —
+  // not secret material, just shapes the seal requires (32 and 16
+  // bytes), so the test can open what the frame sealed through the
+  // same public API the store reads with.
+  const indexKey = new Uint8Array(32).fill(7);
+  const indexSalt = new Uint8Array(16).fill(9);
+
+  function gossipMessage(plaintext: Uint8Array): {
+    armored: string;
+    decryptor: MessageDecryptor;
+  } {
+    const sender = generateSigningKeyPair(DEFAULT_SUITE.sig);
+    const recipient = generateKemKeyPair(DEFAULT_SUITE.kem);
+    const envelope = encrypt(plaintext, [recipient.publicKey], {
+      signingSecretKey: sender.secretKey,
+      suite: DEFAULT_SUITE,
+    });
+    return {
+      armored: armor(envelope, DEFAULT_SUITE.name),
+      decryptor: gossipDecryptor({
+        recipientSecretKey: recipient.secretKey,
+        senderPublicKey: sender.publicKey,
+      }),
+    };
+  }
+
+  it("seals the §7.6 split of the message and rides it back as ciphertext", async () => {
+    const subject = "Budget numbers — internal only";
+    const body = "The Q4 forecast says 12%. Do not forward this.";
+    const { armored, decryptor } = gossipMessage(
+      encodeComposePayload({ subject, body }, true).bytes,
+    );
+
+    const frame = harness();
+    const handle = frame.start(decryptor, {
+      key: indexKey,
+      salt: indexSalt,
+      level: "full",
+    });
+    const before = Date.now();
+    frame.request(
+      request("msg-1", armored, "gossip", {
+        threadId: "thread-42",
+        subject: "Gmail's own subject",
+      }),
+    );
+    await handle.idle();
+
+    // Rendering is unchanged: the index is an addition to what the
+    // frame does, not a change to what the user sees.
+    expect(frame.bodyText()).toBe(`${subject}\n\n${body}`);
+
+    const status = frame.statuses[0];
+    expect(status?.status).toBe("rendered");
+    const sealed = status?.indexed;
+    expect(sealed).toBeInstanceOf(Uint8Array);
+
+    // The bytes are the entry this store's key opens, split by the
+    // §7.6 rule: the payload's own subject and body win over the
+    // Gmail header beside it (the payload carries the real subject).
+    const entry = openIndexEntry(indexKey, indexSalt, sealed as Uint8Array);
+    expect(entry.v).toBe(1);
+    expect(entry.threadId).toBe("thread-42");
+    expect(entry.subject).toBe(subject);
+    expect(entry.body).toBe(body);
+    expect(entry.indexedAt).toBeGreaterThanOrEqual(before);
+    expect(entry.indexedAt).toBeLessThanOrEqual(Date.now());
+
+    // What crossed the boundary is the ciphertext above; the status
+    // itself contains no plaintext (§3).
+    expect(JSON.stringify(frame.statuses)).not.toContain("12%");
+    expect(JSON.stringify(frame.statuses)).not.toContain("Budget numbers");
+    handle.dispose();
+  });
+
+  it("stores no body at the subjects-only level — physically absent", async () => {
+    const subject = "Quarterly numbers";
+    const body = "The body must never reach the store at this level.";
+    const { armored, decryptor } = gossipMessage(
+      encodeComposePayload({ subject, body }, true).bytes,
+    );
+
+    const frame = harness();
+    const handle = frame.start(decryptor, {
+      key: indexKey,
+      salt: indexSalt,
+      level: "subjects",
+    });
+    frame.request(
+      request("msg-1", armored, "gossip", {
+        threadId: "thread-42",
+        subject: null,
+      }),
+    );
+    await handle.idle();
+
+    const entry = openIndexEntry(
+      indexKey,
+      indexSalt,
+      frame.statuses[0]?.indexed as Uint8Array,
+    );
+    // The subject stays searchable; the body is not written and then
+    // merely skipped — it never enters the ciphertext (§8).
+    expect(entry.subject).toBe(subject);
+    expect(entry.body).toBeNull();
+    handle.dispose();
+  });
+
+  it("builds no entry at all when the level is off", async () => {
+    const { armored, decryptor } = gossipMessage(
+      utf8.encode("off means nothing is written"),
+    );
+    const frame = harness();
+    const handle = frame.start(decryptor, {
+      key: indexKey,
+      salt: indexSalt,
+      level: "off",
+    });
+    frame.request(
+      request("msg-1", armored, "gossip", {
+        threadId: "thread-42",
+        subject: "Still rendered",
+      }),
+    );
+    await handle.idle();
+
+    // Off disables the index, not decryption — and no sealed bytes
+    // exist anywhere for a later bug to find (§8).
+    expect(frame.bodyText()).toBe("off means nothing is written");
+    expect(frame.statuses[0]).not.toHaveProperty("indexed");
+    handle.dispose();
+  });
+
+  it("builds no entry when the background armed no index key", async () => {
+    const { armored, decryptor } = gossipMessage(utf8.encode("read while locked"));
+    const frame = harness();
+    const handle = frame.start(decryptor);
+    frame.request(
+      request("msg-1", armored, "gossip", {
+        threadId: "thread-42",
+        subject: "Subject",
+      }),
+    );
+    await handle.idle();
+
+    // A message read while the index is off or locked is rendered
+    // and not indexed: there is no key to seal under, and plaintext
+    // is never kept anywhere to seal later (§8).
+    expect(frame.bodyText()).toBe("read while locked");
+    expect(frame.statuses[0]).not.toHaveProperty("indexed");
+    handle.dispose();
+  });
+
+  it("indexes nothing when the message has no thread id to link back to", async () => {
+    const { armored, decryptor } = gossipMessage(utf8.encode("no thread, no hit"));
+    const frame = harness();
+    const handle = frame.start(decryptor, {
+      key: indexKey,
+      salt: indexSalt,
+      level: "full",
+    });
+
+    frame.request(
+      request("msg-1", armored, "gossip", { threadId: null, subject: null }),
+    );
+    await handle.idle();
+    frame.request(
+      request("msg-2", armored, "gossip", { threadId: "", subject: "" }),
+    );
+    await handle.idle();
+
+    // §8: a hit must link back to a thread a user can open. Both
+    // messages render; neither can produce an entry.
+    expect(frame.statuses).toHaveLength(2);
+    for (const status of frame.statuses) {
+      expect(status.status).toBe("rendered");
+      expect(status).not.toHaveProperty("indexed");
+    }
+    handle.dispose();
+  });
+
+  it("uses Gmail's subject for mail that carries no payload", async () => {
+    const alice = await generateIdentityKey({
+      name: "Alice",
+      email: "alice@example.com",
+    });
+    const bob = await generateIdentityKey({ name: "Bob", email: "bob@example.com" });
+    const plaintext = "Plain OpenPGP mail — no Gossip payload inside.";
+    const armored = await pgpEncrypt({
+      plaintext,
+      recipients: await readPublic(bob.publicKey),
+      signingKey: await readPrivate(alice.privateKey),
+    });
+
+    const frame = harness();
+    const handle = frame.start(
+      pgpDecryptor({
+        privateKey: await readPrivate(bob.privateKey),
+        verificationKeys: await readPublic(alice.publicKey),
+      }),
+      { key: indexKey, salt: indexSalt, level: "full" },
+    );
+    frame.request(
+      request("msg-1", armored, "openpgp", {
+        threadId: "thread-9",
+        subject: "From the header",
+      }),
+    );
+    await handle.idle();
+
+    const entry = openIndexEntry(
+      indexKey,
+      indexSalt,
+      frame.statuses[0]?.indexed as Uint8Array,
+    );
+    // No payload: the whole text is the body, and Gmail's own
+    // Subject header — plaintext in the page anyway — is what the
+    // entry carries (fill.ts's fallback rule, run here in the frame).
+    expect(entry.subject).toBe("From the header");
+    expect(entry.body).toBe(plaintext);
+    handle.dispose();
+  });
+
+  it("fails the message loudly when the injected key cannot seal", async () => {
+    const { armored, decryptor } = gossipMessage(
+      utf8.encode("must not render as if all was well"),
+    );
+    const frame = harness();
+    const handle = frame.start(decryptor, {
+      // 31 bytes: a broken wiring, not a default to fall back to.
+      key: new Uint8Array(31).fill(7),
+      salt: indexSalt,
+      level: "full",
+    });
+    frame.request(
+      request("msg-1", armored, "gossip", {
+        threadId: "thread-42",
+        subject: "Subject",
+      }),
+    );
+    await handle.idle();
+
+    // Fail loudly (§8): a message the index cannot see must not be
+    // shown as if all was well — and the reason names the real
+    // problem instead of pretending the decryption failed.
+    const status = frame.statuses[0];
+    expect(status?.status).toBe("failed");
+    expect(status?.reason).toContain("index key");
+    expect(status).not.toHaveProperty("indexed");
+    expect(frame.bodyText()).toBe("");
     handle.dispose();
   });
 });

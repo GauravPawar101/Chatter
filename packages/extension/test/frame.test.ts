@@ -65,9 +65,11 @@ describe("requestDecryption", () => {
 
     const reached = requestDecryption(
       frame,
-      "synthetic-msg-0001",
+      "msg-0",
       "-----BEGIN PGP MESSAGE-----\nbytes\n-----END PGP MESSAGE-----\n",
       "openpgp",
+      "synthetic-msg-0001",
+      "Lunch on Thursday",
     );
 
     expect(reached).toBe(true);
@@ -76,22 +78,47 @@ describe("requestDecryption", () => {
     expect(origin).toBe(FRAME_ORIGIN);
     expect(payload).toEqual({
       type: DECRYPT_REQUEST,
-      messageId: "synthetic-msg-0001",
+      messageId: "msg-0",
       ciphertext: "-----BEGIN PGP MESSAGE-----\nbytes\n-----END PGP MESSAGE-----\n",
       format: "openpgp",
+      threadId: "synthetic-msg-0001",
+      subject: "Lunch on Thursday",
     });
-    // The wire payload carries ciphertext — what the page already
-    // displayed — and nothing else: no keys, no contact data.
+    // The wire payload carries ciphertext and the two page facts the
+    // frame needs to build the §8 index entry — and nothing else: no
+    // keys, no contact data, no plaintext. The message id and the
+    // thread id are separate fields that happen to be equal in
+    // Gmail's markup, so the test pins them as distinct values.
     expect(Object.keys(payload as object).sort()).toEqual([
       "ciphertext",
       "format",
       "messageId",
+      "subject",
+      "threadId",
       "type",
     ]);
   });
 
+  it("carries null identity when the page exposed no thread or subject", () => {
+    const postMessage = vi.fn();
+    const frame = stubFrame({
+      contentWindow: { postMessage } as unknown as Window,
+    });
+
+    requestDecryption(frame, "msg-0", "ciphertext", "gossip", null, null);
+
+    const [payload] = postMessage.mock.calls[0] as [Record<string, unknown>];
+    // Null, not absent: the frame's intake filter must be able to
+    // tell "the page has no thread" (render, don't index, §8) from
+    // "a malformed request" (drop).
+    expect(payload).toHaveProperty("threadId", null);
+    expect(payload).toHaveProperty("subject", null);
+  });
+
   it("reports false when the frame is not reachable yet", () => {
-    expect(requestDecryption(stubFrame(), "m", "c", "gossip")).toBe(false);
+    expect(requestDecryption(stubFrame(), "m", "c", "gossip", null, null)).toBe(
+      false,
+    );
   });
 });
 
@@ -141,6 +168,30 @@ describe("listenForFrameEvents", () => {
     };
     dispatch({ data: status });
     expect(received).toEqual([status]);
+  });
+
+  it("passes sealed index bytes through, and drops anything not bytes", () => {
+    const { received, dispatch } = harness();
+    const sealed = Uint8Array.of(0x47, 0x53, 0x49, 0x58, 1, 2, 3);
+    const withIndex: DecryptStatus = {
+      type: DECRYPT_STATUS,
+      messageId: "synthetic-msg-0001",
+      status: "rendered",
+      indexed: sealed,
+    };
+    dispatch({ data: withIndex });
+    expect(received).toEqual([withIndex]);
+    expect(received[0]?.indexed).toBeInstanceOf(Uint8Array);
+
+    // `indexed` is the one non-scalar field a status may carry, and
+    // only as what it claims to be — ciphertext the frame sealed.
+    // A stand-in of any other shape is a malformed status: dropped
+    // at the boundary, never handed to a caller that would store it.
+    dispatch({ data: { ...withIndex, indexed: "GSIX-not-bytes" } });
+    dispatch({ data: { ...withIndex, indexed: [0x47, 0x53] } });
+    dispatch({ data: { ...withIndex, indexed: { 0: 0x47 } } });
+    dispatch({ data: { ...withIndex, indexed: null } });
+    expect(received).toEqual([withIndex]);
   });
 
   it("drops messages from any other source, origin, or type", () => {

@@ -29,6 +29,7 @@ import {
   type ReadingPorts,
 } from "../src/gmail/reader";
 import { findBanner } from "../src/gmail/banner";
+import { DECRYPT_REQUEST } from "../src/gmail/frame";
 import { GMAIL_SELECTORS } from "../src/gmail/selectors";
 
 const FIXTURES = import.meta.glob("./fixtures/*.html", {
@@ -451,5 +452,62 @@ describe("mountDecryptionFrame — ciphertext into the opaque frame", () => {
     expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
     expect(frame.src).toContain("/render.html");
     expect(frame.getAttribute("data-gossip-frame")).toBe("1");
+  });
+
+  it("sends the thread id and subject the frame needs to build the §8 entry", () => {
+    const doc = page();
+    const [first] = messageRoots(doc);
+    if (first === undefined) {
+      throw new Error("fixture lost its messages");
+    }
+    // Capture the real payload through the real call path: the frame
+    // is built by the code under test, so its `contentWindow` is
+    // swapped for a recorder *before* the mount runs and restored
+    // after (frame.test pins what `requestDecryption` puts on the
+    // wire; this pins that the mount fills those fields in from the
+    // message root).
+    const posted: unknown[] = [];
+    const view = doc.defaultView;
+    if (view === null) {
+      throw new Error("fixture document has no window");
+    }
+    const proto = view.HTMLIFrameElement.prototype;
+    const original = Object.getOwnPropertyDescriptor(proto, "contentWindow");
+    Object.defineProperty(proto, "contentWindow", {
+      configurable: true,
+      get: () => ({
+        postMessage: (data: unknown) => {
+          posted.push(data);
+        },
+      }),
+    });
+    try {
+      mountDecryptionFrame(
+        first,
+        {
+          text: "-----BEGIN PGP MESSAGE-----\nfake\n-----END PGP MESSAGE-----\n",
+          format: "openpgp",
+        },
+        "msg-0",
+      );
+    } finally {
+      if (original !== undefined) {
+        Object.defineProperty(proto, "contentWindow", original);
+      }
+    }
+
+    // The message id and the thread id are distinct fields; Gmail's
+    // subject heading lives inside the message root, so both facts
+    // come from the root the frame was mounted into (§8 fill).
+    expect(posted).toEqual([
+      {
+        type: DECRYPT_REQUEST,
+        messageId: "msg-0",
+        ciphertext: "-----BEGIN PGP MESSAGE-----\nfake\n-----END PGP MESSAGE-----\n",
+        format: "openpgp",
+        threadId: "synthetic-msg-0001",
+        subject: "Lunch on Thursday",
+      },
+    ]);
   });
 });

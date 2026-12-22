@@ -14,20 +14,50 @@
  *   the content script's only receipt is an ack.
  *
  * The message protocol here is deliberately narrow: one direction
- * carries ciphertext (which the content script legitimately has — it
- * reads it off the page), the other carries nothing back but a
- * status. A plaintext-bearing message arriving at the content script
- * would be a protocol violation, and {@link listenForFrameEvents}
- * only ever hands the caller status messages.
+ * carries ciphertext plus the page's own thread id and subject line
+ * (facts the content script legitimately has — it reads them off the
+ * page), the other carries a status. The status may additionally
+ * carry the message's **sealed** search-index entry (§8): the frame
+ * builds and seals it where plaintext exists, so only ciphertext
+ * ever crosses back. A plaintext-bearing message arriving at the
+ * content script would be a protocol violation, and
+ * {@link listenForFrameEvents} only ever hands the caller status
+ * messages.
  */
+
+import type { MessageFormat } from "@gossip/core";
 
 /** Ciphertext request: content script → frame. */
 export const DECRYPT_REQUEST = "gossip-decrypt-request" as const;
-/** Status ack: frame → content script. Never carries plaintext. */
+/**
+ * Status ack: frame → content script. Never carries plaintext; may
+ * carry the message's *sealed* index entry (§8) — ciphertext under
+ * the index key, never the text it indexes.
+ */
 export const DECRYPT_STATUS = "gossip-decrypt-status" as const;
 
 /** The extension origin every frame message must come from / go to. */
 export const FRAME_ORIGIN = "chrome-extension://gossip";
+
+/**
+ * What the content script sends in: the ciphertext block it read off
+ * the page, plus the two page facts the frame needs to build a §8
+ * index entry — the thread id a search hit links back to, and
+ * Gmail's own subject line (plaintext in the page either way, so
+ * sending it inward gives away nothing the page did not already
+ * show).
+ */
+export interface DecryptRequest {
+  readonly type: typeof DECRYPT_REQUEST;
+  /** Which message this request is about (index within the page). */
+  readonly messageId: string;
+  readonly ciphertext: string;
+  readonly format: MessageFormat;
+  /** Gmail thread id; null when the page exposed none — not indexed. */
+  readonly threadId: string | null;
+  /** Gmail's subject line for the message; null when absent. */
+  readonly subject: string | null;
+}
 
 /** What the frame reports back — and *all* it may report back. */
 export interface DecryptStatus {
@@ -45,6 +75,15 @@ export interface DecryptStatus {
   readonly signature?: "valid" | "invalid";
   /** Why it failed — a reason string, never message content. */
   readonly reason?: string;
+  /**
+   * The message's §8 search-index entry, **already sealed inside the
+   * frame**: `[GSIX][version][nonce][ciphertext+tag]` under the
+   * index key, produced where plaintext exists so what crosses the
+   * boundary is ciphertext, never the text it indexes. Absent when
+   * the index is off or locked, when the message has no thread id to
+   * link a hit back to, or when the decrypt failed.
+   */
+  readonly indexed?: Uint8Array;
 }
 
 /**
@@ -70,12 +109,20 @@ export function createSecureFrame(document: Document): HTMLIFrameElement {
 }
 
 /**
- * Send ciphertext to a frame for decryption and rendering.
+ * Send a message's ciphertext to a frame for decryption and
+ * rendering, together with the page identity the frame needs to
+ * build the §8 index entry (thread id and subject — the frame is
+ * where plaintext exists, so the entry is built and sealed there).
  *
- * The content script passes the block it read off the page — which it
- * already has — and receives plaintext nowhere: the frame renders it
- * and acks with {@link DECRYPT_STATUS} only.
+ * The content script passes the block it read off the page — which
+ * it already has — and receives plaintext nowhere: the frame renders
+ * it and acks with {@link DECRYPT_STATUS} only, carrying sealed index
+ * bytes when it built an entry.
  *
+ * @param threadId - the Gmail thread id, or null when the page
+ *   exposed none (such a message is rendered but never indexed — §8
+ *   hits must link back to a thread).
+ * @param subject - Gmail's subject line, or null when absent.
  * @returns false when the frame cannot be reached (not loaded yet) —
  *   the caller retries on load rather than failing the message.
  */
@@ -83,14 +130,16 @@ export function requestDecryption(
   frame: HTMLIFrameElement,
   messageId: string,
   ciphertext: string,
-  format: "openpgp" | "gossip",
+  format: MessageFormat,
+  threadId: string | null,
+  subject: string | null,
 ): boolean {
   const target = frame.contentWindow;
   if (target === null) {
     return false;
   }
   target.postMessage(
-    { type: DECRYPT_REQUEST, messageId, ciphertext, format },
+    { type: DECRYPT_REQUEST, messageId, ciphertext, format, threadId, subject },
     FRAME_ORIGIN,
   );
   return true;
@@ -100,7 +149,10 @@ export function requestDecryption(
  * Listen for frame status messages, filtering to *our* frame, our
  * origin, and the status type — anything else (a page message, a
  * different frame, a plaintext-bearing protocol violation) is ignored
- * and never reaches the handler.
+ * and never reaches the handler. The one non-scalar field a status
+ * may carry — the sealed §8 index bytes — is checked to be what it
+ * claims to be, so a malformed stand-in is dropped at the boundary
+ * instead of reaching a caller that would store it.
  *
  * @returns a detach function for the listener.
  */
@@ -126,6 +178,9 @@ export function listenForFrameEvents(
     }
     const status = data as DecryptStatus;
     if (typeof status.messageId !== "string" || typeof status.status !== "string") {
+      return;
+    }
+    if (status.indexed !== undefined && !(status.indexed instanceof Uint8Array)) {
       return;
     }
     onStatus(status);

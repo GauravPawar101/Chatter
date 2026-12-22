@@ -31,6 +31,7 @@ import {
   GMAIL_SELECTOR_NAMES,
   GMAIL_SELECTORS,
   selectorTokens,
+  subjectOf,
 } from "../src/gmail/selectors";
 
 /** Every fixture, loaded as raw text (declared in `globals.d.ts`). */
@@ -267,5 +268,51 @@ describe("the Gmail selector canary", () => {
     expect(
       tokenPattern('role="button"').test('banner.setAttribute("role", "button")'),
     ).toBe(false);
+  });
+});
+
+describe("subjectOf — the subject an §8 index entry carries", () => {
+  it("reads each message's own subject from the snapshot", () => {
+    const document = fixtureDocument();
+    const roots = [...document.querySelectorAll(GMAIL_SELECTORS.messageRoot)];
+    const [first, second] = roots;
+    if (first === undefined || second === undefined) {
+      throw new Error("fixture lost its messages");
+    }
+    expect(subjectOf(first)).toBe("Lunch on Thursday");
+    // Each message carries its own heading, so an entry indexes what
+    // the user saw on that message — not a conversation-level value
+    // invented elsewhere.
+    expect(subjectOf(second)).toBe("Re: Lunch on Thursday");
+  });
+
+  it("returns null when there is no heading, no text, or no element", () => {
+    const document = fixtureDocument();
+    // The compose dialog has no conversation heading inside it —
+    // a wrong element gets "no subject", never an exception a caller
+    // might swallow into a wrong-but-plausible value.
+    const dialog = document.querySelector(GMAIL_SELECTORS.composeRoot);
+    expect(dialog).not.toBeNull();
+    expect(subjectOf(dialog as Element)).toBeNull();
+
+    // A blank heading is "no subject", never the empty string a
+    // stored entry could be keyed by.
+    const blank = new JSDOM(
+      '<div id="root"><h3 class="h7">   </h3></div>',
+    ).window.document;
+    const blankRoot = blank.querySelector("#root");
+    expect(blankRoot).not.toBeNull();
+    expect(subjectOf(blankRoot as Element)).toBeNull();
+
+    expect(subjectOf(null as never)).toBeNull();
+  });
+
+  it("trims the heading the way the entry stores it", () => {
+    const padded = new JSDOM(
+      '<div id="root"><h3 class="h7">  Padded subject  </h3></div>',
+    ).window.document;
+    const root = padded.querySelector("#root");
+    expect(root).not.toBeNull();
+    expect(subjectOf(root as Element)).toBe("Padded subject");
   });
 });

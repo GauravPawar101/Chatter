@@ -24,31 +24,47 @@
  *   `status: "failed"` with a reason and, when the failure was a
  *   signature/sender check, `signature: "invalid"` — the badge
  *   (§7.5) can then say `unverified` honestly.
+ * - **The index entry is built here, and leaves only as ciphertext.**
+ *   When the background has armed the index (§8), a successful
+ *   decrypt is split by the §7.6 rule, leveled, and sealed *in this
+ *   frame*; the status carries those sealed bytes — never the text
+ *   they index. With no key injected the renderer simply renders,
+ *   and a message with no thread id gets no entry (§8: a hit must
+ *   link back to a thread).
  * - **Only the parent may talk to it.** Messages from any other
  *   source, of any other type, or with a malformed payload are
  *   dropped before they can trigger a decrypt.
  *
- * The decryptors are injected ({@link gossipDecryptor},
- * {@link pgpDecryptor}) so the protocol, rendering, and failure
- * behaviour are testable without key material in this file — the
- * keys live in the vault and arrive wired up by the background
- * worker.
+ * The decryptors and the index seal key are injected ({@link
+ * gossipDecryptor}, {@link pgpDecryptor}, {@link RendererOptions.index})
+ * so the protocol, rendering, sealing, and failure behaviour are
+ * testable without key material in this file — the keys live in the
+ * vault and arrive wired up by the background worker.
  */
 
 import {
+  INDEX_VERSION,
   ParseError,
   VerificationError,
+  bodyForLevel,
   decodeComposePayload,
   dearmor,
   decrypt as decryptEnvelope,
+  sealIndexEntry,
 } from "@gossip/core";
-import type { MessageFormat } from "@gossip/core";
+import type {
+  IndexEntry,
+  MessageFormat,
+  SearchIndexMode,
+} from "@gossip/core";
 import { decrypt as decryptPgpMessage } from "@gossip/openpgp";
 import type { PrivateKey, PublicKey } from "@gossip/openpgp";
 
+import { splitIndexable } from "../search/fill.js";
 import {
   DECRYPT_REQUEST,
   DECRYPT_STATUS,
+  type DecryptRequest,
   type DecryptStatus,
 } from "./frame.js";
 
@@ -132,11 +148,27 @@ export function pgpDecryptor(keys: {
 /** The injected status channel — defaults to posting at the parent. */
 export type StatusPoster = (status: DecryptStatus, targetOrigin: string) => void;
 
+/**
+ * What the frame needs to seal a §8 index entry: the store's derived
+ * key and salt — the background worker's to hold, injected here the
+ * same way the decryptors are — and the §5 level that decides what
+ * the entry may contain. Without this option the renderer decrypts
+ * and renders but builds no index entry.
+ */
+export interface IndexSealConfig {
+  readonly key: Uint8Array;
+  readonly salt: Uint8Array;
+  /** `off` seals nothing; `subjects` stores `body: null` (§8). */
+  readonly level: SearchIndexMode;
+}
+
 export interface RendererOptions {
   /** The frame's own window (its document is where plaintext goes). */
   readonly window: Window;
   /** How to decrypt; injected so this file never holds keys. */
   readonly decryptor: MessageDecryptor;
+  /** §8 fill: seal an index entry after a successful decrypt. */
+  readonly index?: IndexSealConfig;
   /** Override for tests; defaults to `window.parent.postMessage`. */
   readonly postStatus?: StatusPoster;
 }
@@ -148,12 +180,7 @@ export interface RendererHandle {
   idle(): Promise<void>;
 }
 
-function isRequest(data: unknown): data is {
-  type: typeof DECRYPT_REQUEST;
-  messageId: string;
-  ciphertext: string;
-  format: MessageFormat;
-} {
+function isRequest(data: unknown): data is DecryptRequest {
   if (data === null || typeof data !== "object") {
     return false;
   }
@@ -162,7 +189,9 @@ function isRequest(data: unknown): data is {
     candidate.type === DECRYPT_REQUEST &&
     typeof candidate.messageId === "string" &&
     typeof candidate.ciphertext === "string" &&
-    (candidate.format === "openpgp" || candidate.format === "gossip")
+    (candidate.format === "openpgp" || candidate.format === "gossip") &&
+    (candidate.threadId === null || typeof candidate.threadId === "string") &&
+    (candidate.subject === null || typeof candidate.subject === "string")
   );
 }
 
@@ -199,6 +228,45 @@ function renderableText(plaintext: string): string {
 }
 
 /**
+ * Build and seal this message's §8 index entry — the frame is where
+ * plaintext exists, so this is the only place the entry can be built
+ * (§8). The split follows the same §7.6 rule the renderer displays
+ * by, and the level is applied *before* sealing: at `subjects` no
+ * body ever enters the ciphertext, at `off` nothing is built at all.
+ *
+ * @returns the sealed bytes to ride back on the status, or undefined
+ *   when there is nothing to index: no key was injected (the index
+ *   is off or locked), the level is `off`, or the message has no
+ *   thread id for a hit to link back to.
+ * @throws Whatever `sealIndexEntry` throws for a key or salt of the
+ *   wrong shape — a broken configuration must fail the attempt
+ *   loudly (§8) rather than render a message the index silently
+ *   never sees. The caller's catch turns it into a failed status.
+ */
+function sealIndexEntryFor(
+  config: IndexSealConfig | undefined,
+  threadId: string | null,
+  gmailSubject: string | null,
+  plaintext: string,
+): Uint8Array | undefined {
+  if (config === undefined || config.level === "off") {
+    return undefined;
+  }
+  if (threadId === null || threadId === "") {
+    return undefined;
+  }
+  const { subject, body } = splitIndexable(plaintext, gmailSubject);
+  const entry: IndexEntry = {
+    v: INDEX_VERSION,
+    threadId,
+    subject,
+    body: bodyForLevel(config.level, body),
+    indexedAt: Date.now(),
+  };
+  return sealIndexEntry(config.key, config.salt, entry);
+}
+
+/**
  * Start the frame-side protocol listener.
  *
  * @returns a handle whose `idle()` settles once all decrypts finish —
@@ -216,11 +284,10 @@ export function startRenderer(options: RendererOptions): RendererHandle {
   const inFlight = new Set<Promise<void>>();
 
   const handle = async (
-    messageId: string,
-    ciphertext: string,
-    format: MessageFormat,
+    request: DecryptRequest,
     targetOrigin: string,
   ): Promise<void> => {
+    const { messageId, ciphertext, format, threadId, subject } = request;
     const document = window.document;
     // Empty the stage first: a retry after a failure, or a second
     // message in the same frame, can never show stale plaintext.
@@ -228,6 +295,16 @@ export function startRenderer(options: RendererOptions): RendererHandle {
 
     try {
       const outcome = await decryptor.decrypt(ciphertext, format);
+      // §8: the entry is built here, where plaintext exists, and is
+      // sealed before anything crosses back — a seal failure fails
+      // the attempt loudly rather than rendering a message the index
+      // silently never sees.
+      const indexed = sealIndexEntryFor(
+        options.index,
+        threadId,
+        subject,
+        outcome.plaintext,
+      );
       const paragraph = document.createElement("p");
       // Text, not markup — a decrypted message can contain anything.
       // The whitespace rule is set through the CSSOM (`style`), not
@@ -239,14 +316,15 @@ export function startRenderer(options: RendererOptions): RendererHandle {
       paragraph.textContent = renderableText(outcome.plaintext);
       document.body.appendChild(paragraph);
       postStatus(
-        outcome.signature === "none"
-          ? { type: DECRYPT_STATUS, messageId, status: "rendered" }
-          : {
-              type: DECRYPT_STATUS,
-              messageId,
-              status: "rendered",
-              signature: outcome.signature,
-            },
+        {
+          type: DECRYPT_STATUS,
+          messageId,
+          status: "rendered",
+          ...(outcome.signature !== "none"
+            ? { signature: outcome.signature }
+            : {}),
+          ...(indexed !== undefined ? { indexed } : {}),
+        },
         targetOrigin,
       );
     } catch (error) {
@@ -280,12 +358,7 @@ export function startRenderer(options: RendererOptions): RendererHandle {
       return;
     }
     const request = event.data;
-    const pending = handle(
-      request.messageId,
-      request.ciphertext,
-      request.format,
-      event.origin,
-    ).finally(() => {
+    const pending = handle(request, event.origin).finally(() => {
       inFlight.delete(pending);
     });
     inFlight.add(pending);

@@ -169,6 +169,29 @@ export function threadIdOf(messageRoot: Element): string | null {
 }
 
 /**
+ * The subject line for a message root — Gmail renders one heading per
+ * message in conversation view, and it is the subject the §8 index
+ * entry carries beside the body. Like {@link threadIdOf}, the Gmail
+ * selector lives here so the isolation check keeps holding.
+ *
+ * @returns the trimmed subject, or null when the element is not a
+ *   message root, the heading is missing, or its text is blank — a
+ *   caller treats null as "no subject", never as the empty string a
+ *   stored entry could be keyed by.
+ */
+export function subjectOf(messageRoot: Element): string | null {
+  if (messageRoot === null || typeof messageRoot !== "object") {
+    return null;
+  }
+  const heading = messageRoot.querySelector(GMAIL_SELECTORS.subject);
+  if (heading === null) {
+    return null;
+  }
+  const subject = (heading.textContent ?? "").trim();
+  return subject === "" ? null : subject;
+}
+
+/**
  * The sender's address for a message root — the chip Gmail renders
  * with the hovercard id. Like {@link threadIdOf}, the Gmail attribute
  * lives here so the isolation check keeps holding.

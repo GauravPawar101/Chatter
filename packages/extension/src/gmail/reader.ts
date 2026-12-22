@@ -14,9 +14,10 @@
  * plaintext anywhere, and it has no code path that could: plaintext
  * enters the DOM only inside the opaque-origin frame.
  *
- * Gmail DOM knowledge stays in `selectors.ts`: the thread id and the
- * sender address come from helper functions *there*, so this file
- * contains no Gmail class name (the canary's one-file rule checks).
+ * Gmail DOM knowledge stays in `selectors.ts`: the thread id, the
+ * subject line, and the sender address come from helper functions
+ * *there*, so this file contains no Gmail class name (the canary's
+ * one-file rule checks).
  */
 
 import {
@@ -38,7 +39,7 @@ import {
   requestDecryption,
   type DecryptStatus,
 } from "./frame.js";
-import { GMAIL_SELECTORS, senderAddressOf, threadIdOf } from "./selectors.js";
+import { GMAIL_SELECTORS, senderAddressOf, subjectOf, threadIdOf } from "./selectors.js";
 
 /** Per-thread memory, whatever backs it (storage in the extension). */
 export interface ThreadChoiceStore {
@@ -198,7 +199,13 @@ export function readMessage(
  * Mount the sandboxed frame for a chosen block and hand it the
  * ciphertext. The frame is opaque-origin (§3): the content script
  * passes bytes it already has off the page and gets no plaintext
- * back — only a status ack.
+ * back — only a status ack, which may carry the message's *sealed*
+ * §8 index entry (ciphertext built inside the frame).
+ *
+ * The message's thread id and subject ride along with the request:
+ * they are page facts the content script legitimately reads, and the
+ * frame needs them to build the index entry where plaintext exists
+ * (§8 — plaintext itself never crosses).
  *
  * @returns the frame element, for the caller to place or inspect.
  */
@@ -209,7 +216,14 @@ export function mountDecryptionFrame(
 ): HTMLIFrameElement {
   const frame = createSecureFrame(messageRoot.ownerDocument);
   messageRoot.appendChild(frame);
-  requestDecryption(frame, messageId, block.text, block.format);
+  requestDecryption(
+    frame,
+    messageId,
+    block.text,
+    block.format,
+    threadIdOf(messageRoot),
+    subjectOf(messageRoot),
+  );
   return frame;
 }
 
