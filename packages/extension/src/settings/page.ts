@@ -146,6 +146,16 @@ export interface SettingsPageOptions {
   readonly settings: GossipSettings;
   /** Called with the next validated profile on every accepted change. */
   readonly onChange: (settings: GossipSettings) => void;
+  /**
+   * Wipe the search index (§5's manual wipe; issue #9 deliverables 3
+   * and 5). Injected — the page owns no storage — and rendered only
+   * where it is wired: the Search category offers it whenever the
+   * callback is present, the Retired keys category beside the
+   * auto-burn controls whenever they are armed. With no callback
+   * there is no button at all: a control that cannot act is worse
+   * than no control.
+   */
+  readonly wipeIndex?: () => Promise<void>;
 }
 
 /** Handle on a mounted page. */
@@ -566,6 +576,8 @@ interface PageState {
   exportText: string;
   importText: string;
   advancedOpen: Partial<Record<SettingsCategoryId, boolean>>;
+  /** A wipe is running: the buttons are disabled until it settles. */
+  wipeInFlight: boolean;
 }
 
 const ADVANCED_WARNING =
@@ -580,7 +592,7 @@ const ADVANCED_WARNING =
 export function renderSettingsPage(
   options: SettingsPageOptions,
 ): SettingsPageHandle {
-  const { container, onChange } = options;
+  const { container, onChange, wipeIndex } = options;
   const doc = container.ownerDocument;
   const state: PageState = {
     settings: options.settings,
@@ -589,6 +601,7 @@ export function renderSettingsPage(
     exportText: "",
     importText: "",
     advancedOpen: {},
+    wipeInFlight: false,
   };
 
   // --- focus across re-renders -------------------------------------------
@@ -664,6 +677,27 @@ export function renderSettingsPage(
       state.status = refuseMessage(error);
     }
     render();
+  }
+
+  async function doWipeIndex(): Promise<void> {
+    // No handler, or one already running: a second click while the
+    // first is in flight must not start a second wipe.
+    if (wipeIndex === undefined || state.wipeInFlight) return;
+    state.wipeInFlight = true;
+    state.status = "Wiping the search index…";
+    render();
+    try {
+      await wipeIndex();
+      state.status = "Search index wiped.";
+    } catch (error) {
+      // The refusal carries its own reason (a locked index, a
+      // storage failure) and never pretends the wipe happened.
+      const message = error instanceof Error ? error.message : String(error);
+      state.status = `Index not wiped: ${message}`;
+    } finally {
+      state.wipeInFlight = false;
+      render();
+    }
   }
 
   function applyControl(path: string, element: HTMLElement): void {
@@ -931,6 +965,15 @@ export function renderSettingsPage(
         ),
       );
     }
+    // Issue #9 deliverables 3 and 5: offer the wipe next to the
+    // burn controls. Armed auto-burn is when the conflict exists —
+    // the index can outlive the keys — and the Search category
+    // carries the same control whenever it is wired, because entries
+    // written earlier need wiping even at `off`.
+    if (retired.mode === "autoBurn") {
+      const wipe = wipeIndexGroup();
+      if (wipe !== null) section.append(wipe);
+    }
     return { section, entries: [...entries, ...timerRows] };
   }
 
@@ -1129,9 +1172,11 @@ export function renderSettingsPage(
         "Auto-expiry removes indexed entries; it never touches the mail itself.",
       ),
     ];
+    const wipe = wipeIndexGroup();
     const section = h(doc, "section", { "data-gossip-category": "search" }, [
       h(doc, "h2", {}, ["Search index"]),
       ...entries.map((entry) => entry.root),
+      ...(wipe === null ? [] : [wipe]),
     ]);
     return { section, entries };
   }
@@ -1225,6 +1270,38 @@ export function renderSettingsPage(
       case "privacy":
         return privacyCategory();
     }
+  }
+
+  /**
+   * The manual-wipe control (§5, §8): shown only where a handler is
+   * injected, disabled while one runs, with the outcome reported in
+   * the status line like every other action on this page.
+   */
+  function wipeIndexGroup(): HTMLElement | null {
+    if (wipeIndex === undefined) return null;
+    return h(
+      doc,
+      "div",
+      { "data-gossip-wipe-index": "" },
+      [
+        h(
+          doc,
+          "button",
+          {
+            type: "button",
+            "data-gossip-action": "wipe-index",
+            disabled: state.wipeInFlight,
+          },
+          ["Wipe search index"],
+        ),
+        h(
+          doc,
+          "p",
+          { "data-gossip-wipe-index-note": "", role: "note" },
+          ["Deletes every indexed entry. The mail itself is untouched."],
+        ),
+      ],
+    );
   }
 
   function presetButton(preset: "balanced" | "paranoid" | "custom"): HTMLElement {
@@ -1349,6 +1426,7 @@ export function renderSettingsPage(
     const name = action.getAttribute("data-gossip-action");
     if (name === "export") doExport();
     else if (name === "import") doImport();
+    else if (name === "wipe-index") void doWipeIndex();
   };
 
   container.addEventListener("input", onInput);

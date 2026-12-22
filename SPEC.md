@@ -571,7 +571,9 @@ mode in words — *kept (default)* or *auto-burn after N days*
 (issue #11) — and when a full-body index and auto-burn are both
 configured it carries the conflict warning: burning keys does not
 make already-indexed mail unreadable, so the index is wiped next to
-the burn.
+the burn. Once auto-burn is armed the category also carries the
+manual wipe control beside the timer (§8), and the Search category
+carries the same control whenever the page is wired for it.
 
 **Storage is the same document.** The profile the page emits is
 persisted as the §5 export document itself — the file you export is
@@ -1164,10 +1166,16 @@ is stored with `body: null` — no body is written for a later bug to
 leak, rather than written and merely not searched. Each entry
 carries its `indexedAt` stamp; auto-expiry (§5 Search settings)
 deletes entries past the window and never touches the mail itself.
-Manual wipe deletes every record, and is offered next to burning
-retired keys when a full-body index and auto-burn are both
-configured (§5): burning keys does not make already-indexed mail
-unreadable, so the two are wiped together.
+Manual wipe deletes every record. The settings page offers the
+control only where a handler is wired for it — in the Search
+category whenever it is, and beside the auto-burn controls in
+Retired keys once those are armed — reports the outcome in the
+status line like every other action (a refusal never reads as a
+success), and renders no button at all without a handler: a control
+that cannot act is worse than none. When a full-body index and
+auto-burn are both configured, the §5 conflict warning points at
+this same control: burning keys does not make already-indexed mail
+unreadable, so wipe the index when you burn.
 
 **The side panel is a window, not a vault.** It is a search box
 over the background's index service: the panel holds no key, opens

@@ -47,7 +47,15 @@ interface Harness {
   click(selector: string): void;
 }
 
-function mount(settings: GossipSettings = DEFAULT_SETTINGS): Harness {
+interface MountExtras {
+  /** The page's injected manual-wipe handler (§5; issue #9). */
+  readonly wipeIndex?: () => Promise<void>;
+}
+
+function mount(
+  settings: GossipSettings = DEFAULT_SETTINGS,
+  extras: MountExtras = {},
+): Harness {
   const dom = new JSDOM(
     "<!doctype html><html><body><div id='page'></div></body></html>",
   );
@@ -58,6 +66,8 @@ function mount(settings: GossipSettings = DEFAULT_SETTINGS): Harness {
     container,
     settings,
     onChange: (next) => changes.push(next),
+    // `exactOptionalPropertyTypes`: absent must stay absent.
+    ...(extras.wipeIndex !== undefined ? { wipeIndex: extras.wipeIndex } : {}),
   });
   const fire = (element: Element, type: string): void => {
     element.dispatchEvent(new dom.window.Event(type, { bubbles: true }));
@@ -529,5 +539,115 @@ describe("dispose", () => {
     orphan.click();
     expect(page.changes).toEqual([]);
     page.handle.dispose();
+  });
+});
+
+describe("the manual wipe control (§5, §8; issue #9 deliverables 3 and 5)", () => {
+  /** Let an awaited wipe (or its refusal) finish. */
+  const flush = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it("is not offered at all when no handler is wired", () => {
+    // A control that cannot act is worse than no control: without an
+    // injected callback the page renders nothing to click.
+    const page = mount();
+    expect(page.qa("[data-gossip-wipe-index]")).toHaveLength(0);
+    expect(page.qa('[data-gossip-action="wipe-index"]')).toHaveLength(0);
+  });
+
+  it("lives in the Search category whenever it is wired", () => {
+    const page = mount(DEFAULT_SETTINGS, { wipeIndex: async () => {} });
+    const search = page.q('[data-gossip-category="search"]');
+    const button = search.querySelector('[data-gossip-action="wipe-index"]');
+    expect(button).not.toBeNull();
+    expect(button?.textContent).toBe("Wipe search index");
+    // Default settings keep retired keys, so the retired category
+    // has no burn conflict to offer the control beside.
+    const retired = page.q('[data-gossip-category="retired"]');
+    expect(retired.querySelector('[data-gossip-action="wipe-index"]')).toBeNull();
+  });
+
+  it("sits beside the burn controls once auto-burn is armed", () => {
+    const page = mount(
+      { ...DEFAULT_SETTINGS, retired: { mode: "autoBurn", afterDays: 30 } },
+      { wipeIndex: async () => {} },
+    );
+    const retired = page.q('[data-gossip-category="retired"]');
+    expect(retired.querySelector('[data-gossip-action="wipe-index"]')).not.toBeNull();
+    // The same control is in Search too — entries written before the
+    // mode changed still need wiping.
+    const search = page.q('[data-gossip-category="search"]');
+    expect(search.querySelector('[data-gossip-action="wipe-index"]')).not.toBeNull();
+  });
+
+  it("runs one wipe, says so while it runs, and reports the outcome", async () => {
+    let calls = 0;
+    const page = mount(DEFAULT_SETTINGS, {
+      wipeIndex: async () => {
+        calls += 1;
+      },
+    });
+    page.click('[data-gossip-action="wipe-index"]');
+    // In flight: disabled (a real browser will not even dispatch a
+    // second click) and the status line says the wipe is running —
+    // a wipe that looks idle invites a second one.
+    expect(
+      page.q('[data-gossip-action="wipe-index"]').hasAttribute("disabled"),
+    ).toBe(true);
+    expect(page.q("[data-gossip-status]").textContent).toBe(
+      "Wiping the search index…",
+    );
+    await flush();
+    expect(calls).toBe(1);
+    expect(page.q("[data-gossip-status]").textContent).toBe(
+      "Search index wiped.",
+    );
+    expect(
+      page.q('[data-gossip-action="wipe-index"]').hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
+  it("a second wipe never starts while one is running", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const page = mount(DEFAULT_SETTINGS, {
+      wipeIndex: async () => {
+        calls += 1;
+        await gate;
+      },
+    });
+    page.click('[data-gossip-action="wipe-index"]');
+    page.click('[data-gossip-action="wipe-index"]');
+    page.click('[data-gossip-action="wipe-index"]');
+    // Whether the disabled attribute swallowed the later clicks or the
+    // in-flight guard did, exactly one wipe runs.
+    expect(calls).toBe(1);
+    release();
+    await flush();
+    expect(page.q("[data-gossip-status]").textContent).toBe(
+      "Search index wiped.",
+    );
+    expect(calls).toBe(1);
+  });
+
+  it("reports a refusal and never claims the wipe happened", async () => {
+    const page = mount(DEFAULT_SETTINGS, {
+      wipeIndex: async () => {
+        throw new Error("gossip: search index is locked");
+      },
+    });
+    page.click('[data-gossip-action="wipe-index"]');
+    await flush();
+    const status = page.q("[data-gossip-status]").textContent ?? "";
+    expect(status).toContain("Index not wiped");
+    expect(status).toContain("locked");
+    // The control comes back — a failed wipe must not wedge the page.
+    expect(
+      page.q('[data-gossip-action="wipe-index"]').hasAttribute("disabled"),
+    ).toBe(false);
   });
 });
