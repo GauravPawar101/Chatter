@@ -19,11 +19,16 @@
  * - **A message that cannot link back is not indexed.** §8 results
  *   link to the Gmail thread; an entry with no thread id would be a
  *   hit the user cannot open, so it is skipped rather than stored.
+ * - **The service never sees plaintext.** The frame splits, applies
+ *   the level, and seals (§8); `index` receives those sealed bytes
+ *   and only decides *whether* they are written — `off` writes
+ *   nothing, a missing thread id writes nothing, and `store.addSealed`
+ *   re-opens the bytes under the service's own key before the port
+ *   ever sees them.
  */
 
 import { CryptoError, type Argon2idParams, type SearchIndexMode } from "@gossip/core";
 
-import { splitIndexable } from "./fill.js";
 import {
   openSearchIndex,
   type IndexStorePort,
@@ -33,16 +38,12 @@ import {
 
 /** What the fill path hands the service for one decrypted message. */
 export interface IndexRequest {
-  /** The plaintext the frame decrypted. */
-  readonly plaintext: string;
+  /** The entry as the frame sealed it: `[GSIX][version][nonce][ct+tag]`. */
+  readonly sealed: Uint8Array;
   /** Gmail's thread id; `null` when the page did not expose one — not indexed. */
   readonly threadId: string | null;
-  /** Gmail's own Subject header text, or `null`. */
-  readonly gmailSubject: string | null;
-  /** The §5 Search level for this write. */
+  /** The §5 Search level current when the status arrived. */
   readonly level: SearchIndexMode;
-  /** Epoch milliseconds — the expiry stamp. */
-  readonly now: number;
 }
 
 /** What a search costs: the query, the clock, the expiry window. */
@@ -68,7 +69,7 @@ export interface IndexService {
   ): Promise<void>;
   /** Zero the key; every later operation refuses until unlock. */
   lock(): void;
-  /** Seal and store one decrypted message; no-op at `off` or without a thread. */
+  /** Store one frame-sealed entry; no-op at `off` or without a thread. */
   index(request: IndexRequest): Promise<void>;
   /** Search the unlocked index; newest first. */
   search(request: ServiceSearchRequest): Promise<readonly SearchIndexResult[]>;
@@ -120,16 +121,17 @@ export function createIndexService(port: IndexStorePort): IndexService {
       // No thread id = no link back = no usable hit (§8). Skipping
       // writes nothing bad; storing would write a dead-end record.
       if (request.threadId === null || request.threadId === "") return;
-      const { subject, body } = splitIndexable(
-        request.plaintext,
-        request.gmailSubject,
-      );
-      await active.add({
+      // Off means no write at all — the frame sealed nothing when it
+      // was armed with `off`, but the setting can change between the
+      // decrypt and this write, and the later setting wins.
+      if (request.level === "off") return;
+      // The bytes arrive sealed; `addSealed` opens them under this
+      // service's key and checks them against the thread and level
+      // before the port sees anything.
+      await active.addSealed({
         threadId: request.threadId,
-        subject,
-        body,
+        sealed: request.sealed,
         level: request.level,
-        indexedAt: request.now,
       });
     },
 

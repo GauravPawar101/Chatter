@@ -5,11 +5,16 @@
  * The split mirrors the renderer's reading rule (§7.5): §7.6
  * payload first — it carries the real subject — raw text otherwise,
  * with Gmail's own (already-plaintext) Subject header as the
- * fallback. The service is the fail-closed half: locked by default,
+ * fallback. In production the split runs *inside the frame* and the
+ * service only ever receives sealed bytes; these tests build those
+ * bytes through core's public API against the store's own header
+ * (searchseal.ts) — what a frame armed with the store's key would
+ * hand over. The service is the fail-closed half: locked by default,
  * an all-or-nothing unlock (a wrong passphrase leaves it *locked*,
- * never holding a key that cannot read what it writes), and a
- * message with no thread id never written — §8 hits link back to a
- * thread, so a hit that cannot link is not a hit.
+ * never holding a key that cannot read what it writes), a message
+ * with no thread id never written — §8 hits link back to a thread,
+ * so a hit that cannot link is not a hit — and every blob re-opened
+ * under the service's own key before the port sees it.
  */
 
 import fc from "fast-check";
@@ -17,8 +22,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   CryptoError,
+  VerificationError,
   argon2idPreset,
   type Argon2idParams,
+  type SearchIndexMode,
 } from "@gossip/core";
 
 import { splitIndexable } from "../src/search/fill";
@@ -28,6 +35,7 @@ import {
   INDEX_HEADER_KEY,
   type IndexStorePort,
 } from "../src/search/store";
+import { sealerFor, type FrameSealer } from "./searchseal";
 
 const PASSPHRASE = "correct horse battery staple";
 const FAST: Argon2idParams = argon2idPreset("fast");
@@ -65,13 +73,52 @@ function entryKeys(port: ReturnType<typeof fakePort>): readonly string[] {
   return port.keys().filter((key) => key.startsWith(ENTRY_KEY_PREFIX));
 }
 
+/** One message as the frame hands it over: split output plus level. */
+interface FillInput {
+  readonly threadId: string | null;
+  readonly subject: string;
+  readonly body: string;
+  readonly indexedAt: number;
+  readonly level: SearchIndexMode;
+}
+
+/**
+ * An unlocked service plus the fill that feeds it: seal the entry
+ * the way the frame does (level applied before the seal), then hand
+ * the bytes to `service.index` — the §8 fill path in its two halves.
+ */
 async function unlockedService(
   port: IndexStorePort,
   passphrase = PASSPHRASE,
-): Promise<IndexService> {
+): Promise<{
+  readonly service: IndexService;
+  readonly seal: FrameSealer["seal"];
+  readonly fill: (input: FillInput) => Promise<void>;
+}> {
   const service = createIndexService(port);
   await service.unlock(passphrase, { params: FAST });
-  return service;
+  const { seal } = await sealerFor(port, passphrase);
+  const fill = (input: FillInput): Promise<void> =>
+    service.index({
+      sealed: seal(
+        {
+          // The frame never seals without a thread (§8), so a null
+          // or empty thread gets placeholder bytes: the service's
+          // own guard must fire before it ever opens them.
+          threadId:
+            input.threadId === null || input.threadId === ""
+              ? "__no_thread__"
+              : input.threadId,
+          subject: input.subject,
+          body: input.body,
+          indexedAt: input.indexedAt,
+        },
+        input.level,
+      ),
+      threadId: input.threadId,
+      level: input.level,
+    });
+  return { service, seal, fill };
 }
 
 describe("splitIndexable (§8, §7.6)", () => {
@@ -126,11 +173,11 @@ describe("the service refuses while locked (§8)", () => {
     expect(service.unlocked).toBe(false);
     await expect(
       service.index({
-        plaintext: "x",
+        // Bytes the store would refuse if they were ever opened:
+        // locked must refuse before the store exists at all.
+        sealed: Uint8Array.of(0x47, 0x53),
         threadId: "t",
-        gmailSubject: null,
         level: "full",
-        now: 1,
       }),
     ).rejects.toThrow(/locked/);
     await expect(
@@ -167,7 +214,7 @@ describe("the service refuses while locked (§8)", () => {
     const storage = fakePort();
     // The store exists under the real passphrase (a *fresh* store
     // would accept any passphrase — nothing to verify against yet).
-    const created = await unlockedService(storage.port);
+    const created = (await unlockedService(storage.port)).service;
     created.lock();
 
     const service = createIndexService(storage.port);
@@ -186,13 +233,13 @@ describe("the service refuses while locked (§8)", () => {
 
   it("unlocking over an open index with a bad passphrase relocks it", async () => {
     const storage = fakePort();
-    const service = await unlockedService(storage.port);
-    await service.index({
-      plaintext: payload("Keep me", "body"),
+    const { service, fill } = await unlockedService(storage.port);
+    await fill({
       threadId: "t1",
-      gmailSubject: null,
+      subject: "Keep me",
+      body: "body",
+      indexedAt: 1,
       level: "full",
-      now: 1,
     });
     // A deliberate re-unlock with the wrong passphrase: the old key
     // must not survive the attempt (it is closed first), and the
@@ -215,15 +262,15 @@ describe("the service refuses while locked (§8)", () => {
 });
 
 describe("fill → search through the service (§8)", () => {
-  it("indexes a payload message and finds it by payload subject", async () => {
+  it("stores a frame-sealed entry and finds it by subject", async () => {
     const storage = fakePort();
-    const service = await unlockedService(storage.port);
-    await service.index({
-      plaintext: payload("Quarterly layoff plan", "Budget numbers attached."),
+    const { service, fill } = await unlockedService(storage.port);
+    await fill({
       threadId: "thread-42",
-      gmailSubject: "Re: ignored",
+      subject: "Quarterly layoff plan",
+      body: "Budget numbers attached.",
+      indexedAt: 1_766_000_000_000,
       level: "full",
-      now: 1_766_000_000_000,
     });
     const hits = await service.search({
       query: "LAYOFF",
@@ -240,15 +287,15 @@ describe("fill → search through the service (§8)", () => {
     ]);
   });
 
-  it("indexes raw OpenPGP mail with Gmail's subject", async () => {
+  it("stores raw OpenPGP mail's whole text with Gmail's subject", async () => {
     const storage = fakePort();
-    const service = await unlockedService(storage.port);
-    await service.index({
-      plaintext: "the actual message",
+    const { service, fill } = await unlockedService(storage.port);
+    await fill({
       threadId: "thread-9",
-      gmailSubject: "Meeting notes",
+      subject: "Meeting notes",
+      body: "the actual message",
+      indexedAt: 10,
       level: "full",
-      now: 10,
     });
     const hits = await service.search({
       query: "meeting",
@@ -261,42 +308,77 @@ describe("fill → search through the service (§8)", () => {
 
   it("never writes a message without a thread id — no link back, no hit (§8)", async () => {
     const storage = fakePort();
-    const service = await unlockedService(storage.port);
-    await service.index({
-      plaintext: payload("Subject", "body"),
+    const { fill } = await unlockedService(storage.port);
+    await fill({
       threadId: null,
-      gmailSubject: null,
+      subject: "Subject",
+      body: "body",
+      indexedAt: 1,
       level: "full",
-      now: 1,
     });
-    await service.index({
-      plaintext: payload("Subject", "body"),
+    await fill({
       threadId: "",
-      gmailSubject: null,
+      subject: "Subject",
+      body: "body",
+      indexedAt: 1,
       level: "full",
-      now: 1,
     });
+    expect(entryKeys(storage)).toEqual([]);
+  });
+
+  it("refuses bytes sealed for a different thread — nothing written", async () => {
+    const storage = fakePort();
+    const { service, seal } = await unlockedService(storage.port);
+    // The frame seals under the thread it was mounted for; bytes for
+    // another thread would file a hit under the wrong link (§8 hits
+    // link back to the thread the record is filed under).
+    const sealed = seal(
+      { threadId: "someone-elses-thread", subject: "S", body: "B", indexedAt: 1 },
+      "full",
+    );
+    await expect(
+      service.index({ sealed, threadId: "t1", level: "full" }),
+    ).rejects.toThrow(VerificationError);
+    expect(entryKeys(storage)).toEqual([]);
+  });
+
+  it("propagates a refusal for bytes this store cannot open — never a silent skip", async () => {
+    const storage = fakePort();
+    const { service } = await unlockedService(storage.port);
+    // Sealed under a different passphrase's key: right shape, wrong
+    // key. The service must surface it — swallowing it would leave
+    // the user believing a message is indexed that never landed.
+    const foreign = await sealerFor(storage.port, "not the passphrase");
+    const sealed = foreign.seal({
+      threadId: "t1",
+      subject: "S",
+      body: "B",
+      indexedAt: 1,
+    });
+    await expect(
+      service.index({ sealed, threadId: "t1", level: "full" }),
+    ).rejects.toThrow(CryptoError);
     expect(entryKeys(storage)).toEqual([]);
   });
 
   it("honors the level: off writes nothing, subjects stores no body", async () => {
     const storage = fakePort();
-    const service = await unlockedService(storage.port);
-    await service.index({
-      plaintext: payload("Sub", "secret body text"),
+    const { service, fill } = await unlockedService(storage.port);
+    await fill({
       threadId: "off-thread",
-      gmailSubject: null,
+      subject: "Sub",
+      body: "secret body text",
+      indexedAt: 1,
       level: "off",
-      now: 1,
     });
     expect(entryKeys(storage)).toEqual([]);
 
-    await service.index({
-      plaintext: payload("Sub", "secret body text"),
+    await fill({
       threadId: "subj-thread",
-      gmailSubject: null,
+      subject: "Sub",
+      body: "secret body text",
+      indexedAt: 2,
       level: "subjects",
-      now: 2,
     });
     const hits = await service.search({
       query: "sub",
@@ -312,13 +394,13 @@ describe("fill → search through the service (§8)", () => {
 
   it("lock zeroes access; re-unlock finds what was stored", async () => {
     const storage = fakePort();
-    const service = await unlockedService(storage.port);
-    await service.index({
-      plaintext: payload("Persisted", "b"),
+    const { service, fill } = await unlockedService(storage.port);
+    await fill({
       threadId: "t1",
-      gmailSubject: null,
+      subject: "Persisted",
+      body: "b",
+      indexedAt: 1,
       level: "full",
-      now: 1,
     });
     service.lock();
     expect(service.unlocked).toBe(false);
@@ -337,13 +419,13 @@ describe("fill → search through the service (§8)", () => {
 
   it("wipe empties entries through the service; the store still unlocks", async () => {
     const storage = fakePort();
-    const service = await unlockedService(storage.port);
-    await service.index({
-      plaintext: payload("Gone soon", "b"),
+    const { service, fill } = await unlockedService(storage.port);
+    await fill({
       threadId: "t1",
-      gmailSubject: null,
+      subject: "Gone soon",
+      body: "b",
+      indexedAt: 1,
       level: "full",
-      now: 1,
     });
     await service.wipe();
     expect(entryKeys(storage)).toEqual([]);
@@ -356,20 +438,20 @@ describe("fill → search through the service (§8)", () => {
 
   it("expire passes through to the store", async () => {
     const storage = fakePort();
-    const service = await unlockedService(storage.port);
-    await service.index({
-      plaintext: payload("Old", "b"),
+    const { service, fill } = await unlockedService(storage.port);
+    await fill({
       threadId: "old",
-      gmailSubject: null,
+      subject: "Old",
+      body: "b",
+      indexedAt: 1_000,
       level: "full",
-      now: 1_000,
     });
-    await service.index({
-      plaintext: payload("New", "b"),
+    await fill({
       threadId: "new",
-      gmailSubject: null,
+      subject: "New",
+      body: "b",
+      indexedAt: 1_766_000_000_000,
       level: "full",
-      now: 1_766_000_000_000,
     });
     const removed = await service.expire(1_766_000_000_001, 7);
     expect(removed).toBe(1);
@@ -378,20 +460,23 @@ describe("fill → search through the service (§8)", () => {
 });
 
 describe("properties (fast-check)", () => {
-  it("arbitrary raw texts round-trip: split → index → search finds the body", async () => {
+  it("arbitrary raw texts round-trip: split → seal → index → search finds the body", async () => {
     const storage = fakePort();
-    const service = await unlockedService(storage.port);
+    const { service, fill } = await unlockedService(storage.port);
     await fc.assert(
       fc.asyncProperty(
         fc.string({ maxLength: 200 }),
         fc.string({ maxLength: 40 }),
         async (rawText, subject) => {
-          await service.index({
-            plaintext: rawText,
+          // The frame's job in two lines: split the plaintext the
+          // way §7.6 says, then seal what the split produced.
+          const split = splitIndexable(rawText, subject);
+          await fill({
             threadId: "thread-x",
-            gmailSubject: subject,
+            subject: split.subject,
+            body: split.body,
+            indexedAt: 5,
             level: "full",
-            now: 5,
           });
           // Raw text that is not a §7.6 payload is indexed whole, so
           // its own head must be findable. (A generated payload is

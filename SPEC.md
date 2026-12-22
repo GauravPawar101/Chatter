@@ -1136,12 +1136,20 @@ the plaintext is a payload, otherwise the whole text as body with
 Gmail's own Subject header beside it — which is plaintext in the
 page anyway), applies the §5 level *before* sealing (`subjects`
 stores `body: null`, `off` builds no entry at all), seals the entry,
-and hands only the sealed bytes back across the boundary. A message
-with no thread id is not indexed at all: §8 hits link back to a
-thread, and a hit that cannot be opened is not a hit. A message read
-while the index is off or locked is rendered but not indexed: the
-frame seals only what the background has armed it to seal, there is
-no key to derive under, and no plaintext is kept anywhere to seal
+and hands only the sealed bytes back across the boundary. The
+background's status consumer carries those bytes to the index
+service, which re-opens them under the store's own key and checks
+them against the thread and the level *before* the port sees
+anything: bytes that will not open, were sealed for a different
+thread, or carry a body the level forbids are refused at the write,
+and that refusal propagates — swallowing it would leave the user
+believing a message is indexed that never landed. A message with no
+thread id is not indexed at all: §8 hits link back to a thread, and
+a hit that cannot be opened is not a hit. A message read while the
+index is off or locked is rendered but not indexed — and so is one
+whose status arrives after a `lock`: the frame seals only what the
+background has armed it to seal, and once the key is gone the
+plaintext died with the frame, so there is nothing left to seal
 later. The background worker holds the
 **index service**: locked by default, `unlock` all-or-nothing (a
 wrong passphrase leaves it locked, never half-open with a key that

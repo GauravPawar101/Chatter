@@ -6,10 +6,13 @@
  * one header record and one sealed blob per thread. The rules this
  * module exists to enforce:
  *
- * - **Nothing unsealed is ever written.** `add` seals through
- *   {@link sealIndexEntry} before the port sees it, and at the
- *   subjects-only level the body is `null` — physically absent from
- *   the store, not merely skipped by search (§8).
+ * - **Nothing unread, and nothing unsealed, is ever written.** The
+ *   frame seals entries where plaintext exists (§8); `addSealed`
+ *   opens what it is given with the store's own key *before* the
+ *   port sees it — bytes that will not open, were sealed for a
+ *   different thread, or carry a body at the subjects-only level
+ *   are refused at the door, so a record that would fail later
+ *   surfaces now, at the write.
  * - **Off means nothing happens.** At `off` the store writes no
  *   entry at all; there is no "written but disabled" state to be
  *   found later.
@@ -28,8 +31,8 @@
 
 import {
   CryptoError,
+  VerificationError,
   type Argon2idParams,
-  bodyForLevel,
   decodeIndexHeader,
   deriveIndexKey,
   encodeIndexHeader,
@@ -84,14 +87,13 @@ export interface SearchIndexResult {
   readonly indexedAt: number;
 }
 
-/** What `add` is given: the message, the level, and the clock. */
-export interface IndexAddInput {
+/** What `addSealed` is given: the frame's sealed entry and its context. */
+export interface IndexSealedInput {
+  /** The thread this entry links back to — and is stored under. */
   readonly threadId: string;
-  readonly subject: string;
-  readonly body: string;
+  /** The entry as the frame sealed it: `[GSIX][version][nonce][ct+tag]`. */
+  readonly sealed: Uint8Array;
   readonly level: SearchIndexMode;
-  /** Epoch milliseconds — the expiry stamp (§8). */
-  readonly indexedAt: number;
 }
 
 /** Options for one `search` call. */
@@ -104,8 +106,18 @@ export interface SearchQuery {
 
 /** An open index; `close()` drops the derived key. */
 export interface SearchIndex {
-  /** Seal and store one message at the given level. */
-  add(input: IndexAddInput): Promise<void>;
+  /**
+   * Verify and store one frame-sealed entry at the given level.
+   *
+   * @throws {ParseError} When the bytes are not an entry this format
+   *   recognizes.
+   * @throws {CryptoError} When the bytes do not open under this
+   *   store's key (wrong key or tampered — one answer, §8).
+   * @throws {VerificationError} When the entry opens but is not the
+   *   entry this write claims: sealed for a different thread, or
+   *   carrying a body the subjects-only level forbids.
+   */
+  addSealed(input: IndexSealedInput): Promise<void>;
   /** Case-insensitive substring search over subject and body. */
   search(options: SearchQuery): Promise<readonly SearchIndexResult[]>;
   /** Delete expired entries; returns how many went. */
@@ -239,20 +251,40 @@ function buildIndex(
   };
 
   return {
-    add: async (input) => {
+    addSealed: async (input) => {
       requireOpen();
       // Off means nothing is written — no record to find later (§8).
       if (input.level === "off") return;
-      const blob = sealIndexEntry(key, header.salt, {
-        v: 1,
-        threadId: input.threadId,
-        subject: input.subject,
-        body: bodyForLevel(input.level, input.body),
-        indexedAt: input.indexedAt,
-      });
+      // Verify before the port sees it: the bytes must open under
+      // this store's key, or a misrouted or foreign-sealed blob would
+      // be discovered later — by a search that throws mid-scan, after
+      // the user believes the message is indexed.
+      const entry = openIndexEntry(key, header.salt, input.sealed);
+      // ...and they must be the entry this write claims: sealed for
+      // the thread the record is stored under (a hit links back to
+      // the thread it was filed under, §8), with no body at the
+      // subjects-only level — the frame strips it before sealing, so
+      // a body here means the caller's level and the bytes disagree,
+      // and the store refuses rather than storing what settings say
+      // must not exist.
+      if (entry.threadId !== input.threadId) {
+        throw new VerificationError(
+          `gossip: sealed index entry is for thread ` +
+            `${JSON.stringify(entry.threadId)}, not ` +
+            `${JSON.stringify(input.threadId)}`,
+        );
+      }
+      if (input.level === "subjects" && entry.body !== null) {
+        throw new VerificationError(
+          "gossip: sealed index entry carries a body the " +
+            "subjects-only level forbids",
+        );
+      }
       // One entry per thread: re-reading a message replaces, never
-      // duplicates (§8 fills-as-you-read would otherwise grow).
-      await port.set(ENTRY_KEY_PREFIX + input.threadId, blob);
+      // duplicates (§8 fills-as-you-read would otherwise grow). The
+      // bytes are written exactly as the frame sealed them — this
+      // function never re-seals, it only decides whether they belong.
+      await port.set(ENTRY_KEY_PREFIX + input.threadId, input.sealed);
     },
 
     search: async (options) => {

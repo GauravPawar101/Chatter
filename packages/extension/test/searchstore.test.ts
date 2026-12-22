@@ -5,13 +5,19 @@
  *
  * What is asserted hardest:
  *
- * - **The judging property at store level**: after real `add`
- *   calls, every value sitting in the raw port is either the header
- *   document or sealed bytes — the phrases in the messages appear
- *   nowhere, at any level.
+ * - **The judging property at store level**: after real `addSealed`
+ *   calls (bytes sealed the way the frame seals them), every value
+ *   sitting in the raw port is either the header document or sealed
+ *   bytes — the phrases in the messages appear nowhere, at any
+ *   level.
+ * - **Verify before the port sees it**: the store re-opens what it
+ *   is given under its own key and checks it against the thread and
+ *   level, so bytes that will not open, belong to another thread, or
+ *   carry a forbidden body are refused *at the write* — not first
+ *   discovered by a search that throws mid-scan.
  * - **The wrong-passphrase data-loss guard**: Argon2id yields a key
  *   for *any* passphrase, so an existing store must be verified
- *   against its probe before `add` can ever seal a record the real
+ *   against its probe before a record can ever be sealed the real
  *   passphrase cannot open.
  * - **No partial results**: one corrupted entry makes `search`
  *   throw, never return the matches it could open — a partial list
@@ -27,12 +33,14 @@ import { describe, expect, it } from "vitest";
 import {
   CryptoError,
   ParseError,
+  VerificationError,
   argon2idPreset,
   decodeIndexHeader,
   deriveIndexKey,
   encodeIndexHeader,
   openIndexEntry,
   type Argon2idParams,
+  type SearchIndexMode,
 } from "@gossip/core";
 
 import {
@@ -40,9 +48,11 @@ import {
   INDEX_HEADER_KEY,
   INDEX_PROBE_KEY,
   openSearchIndex,
-  type IndexAddInput,
+  type IndexSealedInput,
   type IndexStorePort,
+  type SearchIndex,
 } from "../src/search/store";
+import { sealerFor, type SealableEntry } from "./searchseal";
 
 const PASSPHRASE = "correct horse battery staple";
 /** Cheap-but-valid cost so the suite does not run balanced Argon2id per test. */
@@ -78,12 +88,61 @@ function entryKeys(storage: ReturnType<typeof fakePort>): readonly string[] {
   return storage.keys().filter((key) => key.startsWith(ENTRY_KEY_PREFIX));
 }
 
-/** Open a fresh store with the fast preset. */
-function fresh(
+/** One message as the frame hands it over: split output plus level. */
+interface TestMessage {
+  readonly threadId: string;
+  readonly subject: string;
+  readonly body: string;
+  /** Epoch milliseconds — the expiry stamp (§8). */
+  readonly indexedAt: number;
+  readonly level: SearchIndexMode;
+}
+
+/**
+ * What the tests drive: the open store plus the frame-side seal that
+ * feeds it — the §8 fill path in its two halves. `add` seals the way
+ * the frame seals and writes through `addSealed` (what production
+ * does across the frame boundary); `seal` and `addSealed` stay
+ * exposed for the tests that pull the halves apart to prove the
+ * store's verify-before-store refusals.
+ */
+interface OpenedStore {
+  seal(entry: SealableEntry, level?: SearchIndexMode): Uint8Array;
+  add(message: TestMessage): Promise<void>;
+  addSealed(input: IndexSealedInput): Promise<void>;
+  search: SearchIndex["search"];
+  expire: SearchIndex["expire"];
+  wipe: SearchIndex["wipe"];
+  close(): void;
+}
+
+/**
+ * Open a store with the fast preset, plus the sealer that feeds it.
+ * The sealer re-derives from the stored header under the same
+ * passphrase, so the bytes it produces are exactly what a frame
+ * armed with that store's key would hand over — and, under another
+ * passphrase, exactly what a foreign store's frame would.
+ */
+async function fresh(
   port: IndexStorePort,
   passphrase = PASSPHRASE,
-): ReturnType<typeof openSearchIndex> {
-  return openSearchIndex(port, passphrase, { params: FAST });
+): Promise<OpenedStore> {
+  const index = await openSearchIndex(port, passphrase, { params: FAST });
+  const { seal } = await sealerFor(port, passphrase);
+  return {
+    seal,
+    add: (message) =>
+      index.addSealed({
+        threadId: message.threadId,
+        sealed: seal(message, message.level),
+        level: message.level,
+      }),
+    addSealed: (input) => index.addSealed(input),
+    search: (options) => index.search(options),
+    expire: (now, autoExpireDays) => index.expire(now, autoExpireDays),
+    wipe: () => index.wipe(),
+    close: () => index.close(),
+  };
 }
 
 function message(
@@ -91,8 +150,8 @@ function message(
   subject: string,
   body: string,
   indexedAt: number,
-  level: IndexAddInput["level"] = "full",
-): IndexAddInput {
+  level: SearchIndexMode = "full",
+): TestMessage {
   return { threadId, subject, body, level, indexedAt };
 }
 
@@ -264,6 +323,18 @@ describe("levels are physical (§8)", () => {
     index.close();
   });
 
+  it("off refuses even perfectly sealed bytes — no record to find later", async () => {
+    const storage = fakePort();
+    const index = await fresh(storage.port);
+    // The frame builds nothing at `off`, but the level can change
+    // between the seal and the write: the store must refuse valid
+    // bytes too, not just fail to produce them upstream.
+    const sealed = index.seal(message("t1", "Subject", "Body", 1));
+    await index.addSealed({ threadId: "t1", sealed, level: "off" });
+    expect(entryKeys(storage)).toEqual([]);
+    index.close();
+  });
+
   it("subjects-only stores body: null and cannot match body text", async () => {
     const storage = fakePort();
     const index = await fresh(storage.port);
@@ -282,6 +353,66 @@ describe("levels are physical (§8)", () => {
     expect(
       await index.search({ query: "usual place", now: 200, autoExpireDays: null }),
     ).toEqual([]);
+    index.close();
+  });
+});
+
+describe("verify-before-store: the port only ever sees bytes that belong (§8)", () => {
+  it("an entry sealed for a different thread is refused — nothing written", async () => {
+    const storage = fakePort();
+    const index = await fresh(storage.port);
+    // Right key, right format, wrong thread: a hit stored under t1
+    // would link a user to someone else's thread (§8 links back to
+    // the thread the record is filed under).
+    const sealed = index.seal(message("someone-elses-thread", "Subject", "Body", 1));
+    await expect(
+      index.addSealed({ threadId: "t1", sealed, level: "full" }),
+    ).rejects.toThrow(VerificationError);
+    expect(entryKeys(storage)).toEqual([]);
+    index.close();
+  });
+
+  it("bytes sealed under another passphrase's key are refused — nothing written", async () => {
+    const storage = fakePort();
+    const index = await fresh(storage.port);
+    // Same shape, wrong key: the exact answer a tampered or foreign
+    // record gives — CryptoError, one answer for all of them (§8).
+    const foreign = await sealerFor(storage.port, "some other passphrase");
+    const sealed = foreign.seal(message("t1", "Subject", "Body", 1));
+    await expect(
+      index.addSealed({ threadId: "t1", sealed, level: "full" }),
+    ).rejects.toThrow(CryptoError);
+    expect(entryKeys(storage)).toEqual([]);
+    index.close();
+  });
+
+  it("bytes that are not an entry at all are refused (ParseError) — nothing written", async () => {
+    const storage = fakePort();
+    const index = await fresh(storage.port);
+    await expect(
+      index.addSealed({
+        threadId: "t1",
+        sealed: Uint8Array.of(0x47, 0x53, 0x01),
+        level: "full",
+      }),
+    ).rejects.toThrow(ParseError);
+    expect(entryKeys(storage)).toEqual([]);
+    index.close();
+  });
+
+  it("an entry carrying a body the subjects-only level forbids is refused", async () => {
+    const storage = fakePort();
+    const index = await fresh(storage.port);
+    // Sealed as `full` (body inside the ciphertext) but handed over
+    // as `subjects`: the caller's level and the bytes disagree, and
+    // the store refuses rather than writing what settings forbid —
+    // the frame strips the body *before* the seal, so a body here
+    // means something upstream went wrong.
+    const sealed = index.seal(message("t1", "Subject", "secret body", 1), "full");
+    await expect(
+      index.addSealed({ threadId: "t1", sealed, level: "subjects" }),
+    ).rejects.toThrow(VerificationError);
+    expect(entryKeys(storage)).toEqual([]);
     index.close();
   });
 });

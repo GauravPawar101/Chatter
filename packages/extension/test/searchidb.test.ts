@@ -27,6 +27,7 @@ import {
   INDEX_PROBE_KEY,
   openSearchIndex,
 } from "../src/search/store";
+import { sealerFor } from "./searchseal";
 
 const PASSPHRASE = "correct horse battery staple";
 
@@ -169,19 +170,35 @@ describe("the judging test: raw IDB holds no plaintext (§8, §9 M8)", () => {
   it("after real adds through the adapter, the object store is opaque", async () => {
     const port = indexedDbIndexStorePort({ dbName, factory });
     const index = await openSearchIndex(port, PASSPHRASE);
-    await index.add({
+    // Sealed the way the frame seals it (core's public API, the
+    // store's own header) and written the way production writes it:
+    // `addSealed` re-opens the bytes before the port sees them.
+    const { seal } = await sealerFor(port, PASSPHRASE);
+    await index.addSealed({
       threadId: "thread-layoff-42",
-      subject: "Quarterly layoff plan — do not forward",
-      body: "The merge closes Friday at 12%. Budget numbers attached.",
+      sealed: seal(
+        {
+          threadId: "thread-layoff-42",
+          subject: "Quarterly layoff plan — do not forward",
+          body: "The merge closes Friday at 12%. Budget numbers attached.",
+          indexedAt: 1_766_000_000_000,
+        },
+        "full",
+      ),
       level: "full",
-      indexedAt: 1_766_000_000_000,
     });
-    await index.add({
+    await index.addSealed({
       threadId: "thread-lunch",
-      subject: "Lunch tomorrow?",
-      body: "Meet at the usual place",
+      sealed: seal(
+        {
+          threadId: "thread-lunch",
+          subject: "Lunch tomorrow?",
+          body: "Meet at the usual place",
+          indexedAt: 1_766_000_000_001,
+        },
+        "subjects",
+      ),
       level: "subjects",
-      indexedAt: 1_766_000_000_001,
     });
     index.close();
 
@@ -218,12 +235,14 @@ describe("the judging test: raw IDB holds no plaintext (§8, §9 M8)", () => {
   it("wipe empties the raw store down to header and probe", async () => {
     const port = indexedDbIndexStorePort({ dbName, factory });
     const index = await openSearchIndex(port, PASSPHRASE);
-    await index.add({
+    const { seal } = await sealerFor(port, PASSPHRASE);
+    await index.addSealed({
       threadId: "t1",
-      subject: "Secret subject",
-      body: "Secret body",
+      sealed: seal(
+        { threadId: "t1", subject: "Secret subject", body: "Secret body", indexedAt: 1 },
+        "full",
+      ),
       level: "full",
-      indexedAt: 1,
     });
     await index.wipe();
     index.close();
@@ -260,12 +279,19 @@ describe("full flow through the adapter (§8)", () => {
   it("open → add → search → reopen persists across connections", async () => {
     const port = indexedDbIndexStorePort({ dbName, factory });
     const first = await openSearchIndex(port, PASSPHRASE);
-    await first.add({
+    const { seal } = await sealerFor(port, PASSPHRASE);
+    await first.addSealed({
       threadId: "persist-1",
-      subject: "Persistence check",
-      body: "still here",
+      sealed: seal(
+        {
+          threadId: "persist-1",
+          subject: "Persistence check",
+          body: "still here",
+          indexedAt: 100,
+        },
+        "full",
+      ),
       level: "full",
-      indexedAt: 100,
     });
     first.close();
 
@@ -286,12 +312,14 @@ describe("full flow through the adapter (§8)", () => {
   it("the store's key layout survives the adapter unchanged", async () => {
     const port = indexedDbIndexStorePort({ dbName, factory });
     const index = await openSearchIndex(port, PASSPHRASE);
-    await index.add({
+    const { seal } = await sealerFor(port, PASSPHRASE);
+    await index.addSealed({
       threadId: "layout",
-      subject: "Layout",
-      body: "b",
+      sealed: seal(
+        { threadId: "layout", subject: "Layout", body: "b", indexedAt: 1 },
+        "full",
+      ),
       level: "full",
-      indexedAt: 1,
     });
     const keys = await port.keys();
     expect(keys).toContain(INDEX_HEADER_KEY);
