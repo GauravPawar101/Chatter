@@ -1127,6 +1127,25 @@ loudly on the first one that will not open** — a partial result list
 would read as "these are all the hits". Closing the index zeroes
 the derived key; every later operation refuses.
 
+**Filling: plaintext never leaves the frame.** The content script
+reads ciphertext off the page and hands it to the sandboxed frame
+(§3); the frame is where plaintext exists, so the frame is where
+the index entry is *built* — it splits the decrypted text by the
+§7.6 rule the renderer already uses (payload subject and body when
+the plaintext is a payload, otherwise the whole text as body with
+Gmail's own Subject header beside it — which is plaintext in the
+page anyway), seals the entry, and hands only the sealed bytes
+back across the boundary. A message with no thread id is not
+indexed at all: §8 hits link back to a thread, and a hit that
+cannot be opened is not a hit. The background worker holds the
+**index service**: locked by default, `unlock` all-or-nothing (a
+wrong passphrase leaves it locked, never half-open with a key that
+cannot read what it writes), `lock` zeroes the key, and every
+operation while locked refuses. The service owns the store because
+MV3's worker owns extension-origin IndexedDB — a content script's
+IndexedDB would be gmail.com's, which is where the raw store must
+never live.
+
 **Levels are physical, not promised.** At *subjects only* the entry
 is stored with `body: null` — no body is written for a later bug to
 leak, rather than written and merely not searched. Each entry
