@@ -1169,6 +1169,19 @@ retired keys when a full-body index and auto-burn are both
 configured (§5): burning keys does not make already-indexed mail
 unreadable, so the two are wiped together.
 
+**The side panel is a window, not a vault.** It is a search box
+over the background's index service: the panel holds no key, opens
+nothing, and never touches IndexedDB — results arrive from the
+background already opened under the store's key, and a locked index
+surfaces as a *failed* search carrying its reason, never as "no
+matches". Each hit is a link whose fragment is Gmail's own
+`#inbox/<threadId>`; the wiring behind it navigates the open Gmail
+tab, because a side panel document cannot navigate another
+document. Subjects and bodies are mail-controlled text and are
+written into the panel as text only — a subject can never become an
+element — and a response from an older keystroke is dropped rather
+than rendered over a newer query's results.
+
 ## 9. Milestones
 
 | # | Milestone | Deliverables | Done when |
