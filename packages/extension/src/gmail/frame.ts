@@ -36,9 +36,15 @@ export const DECRYPT_REQUEST = "gossip-decrypt-request" as const;
  */
 export const DECRYPT_STATUS = "gossip-decrypt-status" as const;
 
-/** The extension origin every frame message must come from / go to. */
-export const FRAME_ORIGIN = "chrome-extension://gossip";
-
+/**
+ * The origin a sandboxed frame's messages carry: an opaque origin
+ * (§3 — `sandbox="allow-scripts"` without `allow-same-origin`)
+ * serializes as the string `"null"` per the HTML spec. A status from
+ * any other origin means the frame is not running sandboxed the way
+ * §3 requires, and is dropped: window identity authenticates the
+ * sender, this asserts the sandbox property itself.
+ */
+export const OPAQUE_ORIGIN = "null";
 /**
  * What the content script sends in: the ciphertext block it read off
  * the page, plus the two page facts the frame needs to build a §8
@@ -91,12 +97,22 @@ export interface DecryptStatus {
  *
  * @param document - the page document to insert into (the caller
  *   places it; this only builds it).
+ * @param frameUrl - the extension URL of the renderer page
+ *   (`chrome.runtime.getURL("render.html")` in production): the
+ *   extension id is per-install, so the URL is injected, never
+ *   hardcoded.
  * @returns the iframe, sandboxed to an opaque origin and pointed at
  *   the extension's renderer page.
  */
-export function createSecureFrame(document: Document): HTMLIFrameElement {
+export function createSecureFrame(
+  document: Document,
+  frameUrl: string,
+): HTMLIFrameElement {
   if (document === null || typeof document !== "object") {
     throw new Error("gossip: createSecureFrame needs a document");
+  }
+  if (typeof frameUrl !== "string" || frameUrl === "") {
+    throw new Error("gossip: createSecureFrame needs the renderer page URL");
   }
   const frame = document.createElement("iframe");
   // Opaque origin: no allow-same-origin, so the content script can
@@ -104,7 +120,7 @@ export function createSecureFrame(document: Document): HTMLIFrameElement {
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("data-gossip-frame", "1");
   frame.setAttribute("title", "Gossip decrypted message");
-  frame.src = `${FRAME_ORIGIN}/render.html`;
+  frame.src = frameUrl;
   return frame;
 }
 
@@ -140,19 +156,25 @@ export function requestDecryption(
   }
   target.postMessage(
     { type: DECRYPT_REQUEST, messageId, ciphertext, format, threadId, subject },
-    FRAME_ORIGIN,
+    // "*" is required, not carelessness: the frame is sandboxed to an
+    // opaque origin (§3), which serializes as "null" and matches no
+    // targetOrigin string. The frame authenticates the sender by
+    // window identity — `event.source === window.parent` — which is
+    // the check that carries the weight here.
+    "*",
   );
   return true;
 }
 
 /**
- * Listen for frame status messages, filtering to *our* frame, our
- * origin, and the status type — anything else (a page message, a
- * different frame, a plaintext-bearing protocol violation) is ignored
- * and never reaches the handler. The one non-scalar field a status
- * may carry — the sealed §8 index bytes — is checked to be what it
- * claims to be, so a malformed stand-in is dropped at the boundary
- * instead of reaching a caller that would store it.
+ * Listen for frame status messages, filtering to *our* frame (window
+ * identity), the sandbox's opaque origin, and the status type —
+ * anything else (a page message, a different frame, a plaintext-bearing
+ * protocol violation) is ignored and never reaches the handler. The one
+ * non-scalar field a status may carry — the sealed §8 index bytes — is
+ * checked to be what it claims to be, so a malformed stand-in is
+ * dropped at the boundary instead of reaching a caller that would
+ * store it.
  *
  * @returns a detach function for the listener.
  */
@@ -165,7 +187,10 @@ export function listenForFrameEvents(
     if (event.source !== frame.contentWindow) {
       return;
     }
-    if (event.origin !== FRAME_ORIGIN) {
+    // Our frame is sandboxed (§3), so its messages carry the opaque
+    // origin "null". Anything else means the sandbox is not in place
+    // — a build regression this boundary catches rather than trusts.
+    if (event.origin !== OPAQUE_ORIGIN) {
       return;
     }
     const data = event.data;

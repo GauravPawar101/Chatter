@@ -8,6 +8,12 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/coverage/**",
       "**/*.d.ts",
+      // WXT's generated artifacts: .output/ is the built extension
+      // (bundles, manifests) and .wxt/ its generated types — both
+      // produced by `wxt prepare` / `wxt build`, never hand-edited,
+      // and not ours to lint.
+      "**/.output/**",
+      "**/.wxt/**",
     ],
   },
   js.configs.recommended,

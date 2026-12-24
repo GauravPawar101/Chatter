@@ -40,6 +40,9 @@ const FIXTURES = import.meta.glob("./fixtures/*.html", {
 
 const FIXTURE_PATH = "./fixtures/gmail-conversation.html";
 
+/** The renderer page URL; production builds it with `chrome.runtime.getURL`. */
+const RENDER_URL = "chrome-extension://test-extension-id/render.html";
+
 function page(): Document {
   const html = FIXTURES[FIXTURE_PATH];
   if (typeof html !== "string") {
@@ -443,6 +446,7 @@ describe("mountDecryptionFrame — ciphertext into the opaque frame", () => {
       first,
       { text: "-----BEGIN PGP MESSAGE-----\nfake\n-----END PGP MESSAGE-----\n", format: "openpgp" },
       "synthetic-msg-0001",
+      RENDER_URL,
     );
 
     expect(frame.parentElement).toBe(first);
@@ -489,6 +493,7 @@ describe("mountDecryptionFrame — ciphertext into the opaque frame", () => {
           format: "openpgp",
         },
         "msg-0",
+        RENDER_URL,
       );
     } finally {
       if (original !== undefined) {
@@ -509,5 +514,52 @@ describe("mountDecryptionFrame — ciphertext into the opaque frame", () => {
         subject: "Lunch on Thursday",
       },
     ]);
+  });
+
+  it("re-sends the request once when the frame finishes loading", () => {
+    // A fresh iframe starts at about:blank, where no listener exists:
+    // the immediate post can be lost to the frame's own navigation.
+    // The load-time resend is what guarantees delivery, and it must
+    // be bounded — one resend, not one per event.
+    const doc = page();
+    const [first] = messageRoots(doc);
+    if (first === undefined) {
+      throw new Error("fixture lost its messages");
+    }
+    const posted: unknown[] = [];
+    const view = doc.defaultView;
+    if (view === null) {
+      throw new Error("fixture document has no window");
+    }
+    const proto = view.HTMLIFrameElement.prototype;
+    const original = Object.getOwnPropertyDescriptor(proto, "contentWindow");
+    Object.defineProperty(proto, "contentWindow", {
+      configurable: true,
+      get: () => ({
+        postMessage: (data: unknown) => {
+          posted.push(data);
+        },
+      }),
+    });
+    try {
+      const frame = mountDecryptionFrame(
+        first,
+        { text: "-----BEGIN PGP MESSAGE-----\nfake\n-----END PGP MESSAGE-----\n", format: "openpgp" },
+        "msg-1",
+        RENDER_URL,
+      );
+      expect(posted).toHaveLength(1);
+      frame.dispatchEvent(new view.Event("load"));
+      frame.dispatchEvent(new view.Event("load"));
+    } finally {
+      if (original !== undefined) {
+        Object.defineProperty(proto, "contentWindow", original);
+      }
+    }
+    // Exactly two sends: the immediate one and the first load. The
+    // duplicate is safe by construction — the renderer empties its
+    // stage before every attempt and the §8 entry overwrites itself.
+    expect(posted).toHaveLength(2);
+    expect(posted[1]).toEqual(posted[0]);
   });
 });

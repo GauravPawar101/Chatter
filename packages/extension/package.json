@@ -5,8 +5,9 @@
   "type": "module",
   "description": "MV3 background worker, Gmail content scripts, sandboxed iframes, UI",
   "scripts": {
-    "build": "tsc -p tsconfig.json --noEmit",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build": "wxt build",
+    "build:firefox": "wxt build -b firefox",
+    "typecheck": "wxt prepare && tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@gossip/core": "workspace:*",
@@ -15,6 +16,7 @@
   "devDependencies": {
     "@types/chrome": "^0.1.1",
     "fake-indexeddb": "^6.2.9",
-    "openpgp": "^6.3.3"
+    "openpgp": "^6.3.3",
+    "wxt": "0.21.5"
   }
 }

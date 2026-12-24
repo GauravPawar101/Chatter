@@ -207,23 +207,36 @@ export function readMessage(
  * frame needs them to build the index entry where plaintext exists
  * (§8 — plaintext itself never crosses).
  *
+ * @param frameUrl - the renderer page's extension URL (injected:
+ *   the extension id is per-install).
  * @returns the frame element, for the caller to place or inspect.
  */
 export function mountDecryptionFrame(
   messageRoot: Element,
   block: { text: string; format: MessageFormat },
   messageId: string,
+  frameUrl: string,
 ): HTMLIFrameElement {
-  const frame = createSecureFrame(messageRoot.ownerDocument);
+  const frame = createSecureFrame(messageRoot.ownerDocument, frameUrl);
   messageRoot.appendChild(frame);
-  requestDecryption(
-    frame,
-    messageId,
-    block.text,
-    block.format,
-    threadIdOf(messageRoot),
-    subjectOf(messageRoot),
-  );
+  const send = (): boolean =>
+    requestDecryption(
+      frame,
+      messageId,
+      block.text,
+      block.format,
+      threadIdOf(messageRoot),
+      subjectOf(messageRoot),
+    );
+  // The immediate send can race the frame's own load: a fresh iframe
+  // starts at about:blank, where no listener exists, so the first
+  // request may be delivered to a document that never reads it. Send
+  // again once the renderer page has loaded — a duplicate is safe by
+  // construction: the renderer empties its stage before every
+  // attempt, the status fold is idempotent, and the §8 entry for a
+  // thread overwrites itself (§8, one entry per thread).
+  send();
+  frame.addEventListener("load", send, { once: true });
   return frame;
 }
 

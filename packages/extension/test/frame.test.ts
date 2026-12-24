@@ -16,16 +16,20 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DECRYPT_REQUEST,
   DECRYPT_STATUS,
-  FRAME_ORIGIN,
+  OPAQUE_ORIGIN,
   createSecureFrame,
   listenForFrameEvents,
   requestDecryption,
   type DecryptStatus,
 } from "../src/gmail/frame";
 
+/** The renderer page URL a production content script builds with
+ * `chrome.runtime.getURL("render.html")` — injected per install. */
+const RENDER_URL = "chrome-extension://test-extension-id/render.html";
+
 function page(): { document: Document; window: Window } {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", {
-    url: `${FRAME_ORIGIN}/render.html`,
+    url: "about:blank",
   });
   return { document: dom.window.document, window: dom.window as unknown as Window };
 }
@@ -39,25 +43,34 @@ function stubFrame(overrides: Partial<{ contentWindow: Window | null }> = {}): H
 describe("createSecureFrame", () => {
   it("builds an opaque-origin frame pointed at the extension renderer", () => {
     const { document } = page();
-    const frame = createSecureFrame(document);
+    const frame = createSecureFrame(document, RENDER_URL);
 
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
     expect(frame.getAttribute("data-gossip-frame")).toBe("1");
     expect(frame.getAttribute("title")).toBe("Gossip decrypted message");
-    expect(frame.src).toBe(`${FRAME_ORIGIN}/render.html`);
+    // The URL is injected, never hardcoded: the extension id differs
+    // per install, so a constant could only ever be a placeholder.
+    expect(frame.src).toBe(RENDER_URL);
     // Built as an element, never from a markup string — the same
     // rule the banner follows: nothing is ever parsed as HTML.
     expect(frame.tagName).toBe("IFRAME");
   });
 
   it("refuses to build a frame without a document", () => {
-    expect(() => createSecureFrame(null as never)).toThrow(/needs a document/);
+    expect(() => createSecureFrame(null as never, RENDER_URL)).toThrow(
+      /needs a document/,
+    );
+  });
+
+  it("refuses to build a frame without a renderer URL", () => {
+    const { document } = page();
+    expect(() => createSecureFrame(document, "")).toThrow(/renderer page URL/);
   });
 });
 
 describe("requestDecryption", () => {
-  it("posts the ciphertext block to the frame's own origin", () => {
+  it("posts the ciphertext block to the opaque frame, addressable at all", () => {
     const postMessage = vi.fn();
     const frame = stubFrame({
       contentWindow: { postMessage } as unknown as Window,
@@ -75,7 +88,10 @@ describe("requestDecryption", () => {
     expect(reached).toBe(true);
     expect(postMessage).toHaveBeenCalledTimes(1);
     const [payload, origin] = postMessage.mock.calls[0] as [unknown, string];
-    expect(origin).toBe(FRAME_ORIGIN);
+    // "*" because the target is an opaque origin (§3): it serializes
+    // as "null" and matches no targetOrigin string. The frame
+    // authenticates by window identity, not by this value.
+    expect(origin).toBe("*");
     expect(payload).toEqual({
       type: DECRYPT_REQUEST,
       messageId: "msg-0",
@@ -149,7 +165,9 @@ describe("listenForFrameEvents", () => {
       ).MessageEvent;
       const event = new MessageEventCtor("message", {
         data: init.data,
-        origin: init.origin ?? FRAME_ORIGIN,
+        // Our frame is sandboxed (§3): its messages carry the opaque
+        // origin — the string "null" — unless a test says otherwise.
+        origin: init.origin ?? OPAQUE_ORIGIN,
       });
       // jsdom does not take `source` from the init dict for window
       // sources; set it the way the browser would have.
@@ -159,7 +177,7 @@ describe("listenForFrameEvents", () => {
     return { window, frame, received, detach, dispatch };
   }
 
-  it("accepts a status from our frame at our origin", () => {
+  it("accepts a status from our frame's sandboxed origin", () => {
     const { received, dispatch } = harness();
     const status: DecryptStatus = {
       type: DECRYPT_STATUS,
@@ -204,8 +222,12 @@ describe("listenForFrameEvents", () => {
 
     // Wrong source (another frame / the page itself).
     dispatch({ data: status, source: {} });
-    // Wrong origin (gmail.com or anything else).
+    // Wrong origin: anything but the sandbox's opaque origin —
+    // gmail.com would mean the frame is not sandboxed, and a
+    // chrome-extension:// origin would mean the sandbox attribute
+    // regressed (§3's opaque origin is the property being asserted).
     dispatch({ data: status, origin: "https://mail.google.com" });
+    dispatch({ data: status, origin: "chrome-extension://test-extension-id" });
     // Wrong type — including a hypothetical plaintext-bearing
     // message: the protocol has one outbound type and it is status.
     dispatch({ data: { type: "gossip-plaintext", text: "secret" } });

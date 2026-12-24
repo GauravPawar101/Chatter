@@ -4,5 +4,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["chrome"]
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "entrypoints", ".wxt/**/*.d.ts"]
 }

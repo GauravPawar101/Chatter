@@ -106,7 +106,9 @@ export async function prepareReadingPorts(
  * @param ports - prepared by {@link prepareReadingPorts}.
  * @param onDecrypt - the decrypt path the banners and the
  *   auto-decrypt mode hand the ciphertext block to (§3: it mounts
- *   the frame; plaintext never comes back this way).
+ *   the frame; plaintext never comes back this way). The message
+ *   root rides along so the caller can mount the frame into the
+ *   message it belongs to.
  * @returns one outcome per message root, in document order.
  */
 export function scanConversation(
@@ -115,6 +117,7 @@ export function scanConversation(
   onDecrypt: (
     block: { text: string; format: "openpgp" | "gossip" },
     threadId: string | null,
+    messageRoot: Element,
   ) => void,
 ): MessageOutcome[] {
   // One message's failure is not caught here on purpose: a missing
@@ -124,7 +127,9 @@ export function scanConversation(
   // canary exists to prevent.
   const outcomes: MessageOutcome[] = [];
   for (const root of document.querySelectorAll(GMAIL_SELECTORS.messageRoot)) {
-    outcomes.push(readMessage(root, ports, onDecrypt));
+    outcomes.push(
+      readMessage(root, ports, (block, threadId) => onDecrypt(block, threadId, root)),
+    );
   }
   return outcomes;
 }

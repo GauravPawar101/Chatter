@@ -243,6 +243,10 @@ Inside the frame, the renderer (`gmail/renderer.ts`) is the only code that touch
 
 The content script's entry (`gmail/content.ts`) is two thin steps: `prepareReadingPorts` reads the §5 mode and the remembered thread choices from storage once, up front — so the per-message decision path stays synchronous — and `scanConversation` runs the pipeline over every message root. The `chrome.*` surface appears exactly once, behind `chromeSettingsPort`, so everything above it runs against a fake port in tests.
 
+`gmail/start.ts` is the loop around those steps. It boots once per page — loudly, before anything watches the DOM, so a failed boot fails whole rather than half-working — and then rescans when Gmail's SPA adds a message root: a conversation opened after boot would otherwise stay undecrypted on a page that never reloads. Only an *added message root* triggers a scan; the script's own writes (a banner, a frame) never add one, so the loop cannot feed itself, and a message that already carries a frame is never given a second — one ciphertext, one frame, one plaintext render. The contact lookup answers "unknown sender" until contact pin storage exists, which is the fail-closed side of §7.2: it can cost the verified-contact fast path, never grant it. Disposing stops the observer and detaches every frame listener.
+
+The extension has five entrypoints (`packages/extension/entrypoints/`), all adapters — `background.ts` wires the host to `runtime.onConnect`, `gmail.content.ts` boots the loop above against the live page, `options/` and `sidepanel/` mount their pages, `render/` is the frame's document — with the behavior behind them living in `src/` against structural interfaces so the whole wiring is testable without a browser. Two named runtime ports carry everything between contexts. `gossip:content` relays decrypt statuses from the content script to the worker — one-way, the sealed §8 bytes crossing as plain byte arrays so the message survives both Chrome's JSON serialization and Firefox's `structuredClone` — through a **reconnecting sender**: MV3 stops the worker whenever it idles, so a status arriving after that must find or make a live port rather than disappear, and one that cannot be delivered on either attempt goes to the report sink, never into the void. `gossip:ui` carries request/response pairs between the panel and settings pages and the worker's **host** (`background/host.ts`, which owns the index service): every request carries an id the response must echo, a refusal comes back as data (`ok: false` with its reason — the UI exists to display it), a malformed response rejects the request it names, and a disconnect rejects everything in flight rather than leaving a spinner that never resolves. The worker answers on exactly those two ports; any other port name gets no listener. The renderer's document ships as `render.html`, an *unlisted page* listed in `web_accessible_resources` for `mail.google.com` only — deliberately not a manifest `sandbox.pages` entry, which Firefox drops from the build.
+
 ## 4. Importing existing keys
 
 OpenPGP is the default format, so a contact who has only a PGP key is the ordinary case, not an exception: encrypting to them is simply what Gossip does. What is *not* automatic is post-quantum protection for them — their key is RSA or elliptic-curve, so that mail is protected by the default OpenPGP profile and nothing more.
@@ -1159,17 +1163,30 @@ cannot read what it writes), `lock` zeroes the key, and every
 operation while locked refuses. The service owns the store because
 MV3's worker owns extension-origin IndexedDB — a content script's
 IndexedDB would be gmail.com's, which is where the raw store must
-never live.
+never live. The wire from the content script is the port of §3: the
+worker parses the status, then **re-reads the §5 level from storage
+for that status** — the level in force when the status arrives is
+the level that decides the write, so tightening it between the seal
+and the arrival refuses the entry rather than storing what the
+current setting forbids, and loosening it does not retroactively
+upgrade one. A refusal with a port to answer on lands in the report
+sink; a refusal on the direct path throws. Neither is a silent
+skip — only `off` and locked skip, on purpose.
 
 **Levels are physical, not promised.** At *subjects only* the entry
 is stored with `body: null` — no body is written for a later bug to
 leak, rather than written and merely not searched. Each entry
 carries its `indexedAt` stamp; auto-expiry (§5 Search settings)
 deletes entries past the window and never touches the mail itself.
-Manual wipe deletes every record. The settings page offers the
+Manual wipe deletes every indexed entry — the KDF header and
+verification probe are not indexed data and stay, so the same
+passphrase still governs whatever is indexed next. The settings page
+offers the
 control only where a handler is wired for it — in the Search
 category whenever it is, and beside the auto-burn controls in
-Retired keys once those are armed — reports the outcome in the
+Retired keys once those are armed — and the handler travels over the
+UI port to the worker's service (the page never touches the store
+itself), reports the outcome in the
 status line like every other action (a refusal never reads as a
 success), and renders no button at all without a handler: a control
 that cannot act is worse than none. When a full-body index and
@@ -1182,7 +1199,12 @@ over the background's index service: the panel holds no key, opens
 nothing, and never touches IndexedDB — results arrive from the
 background already opened under the store's key, and a locked index
 surfaces as a *failed* search carrying its reason, never as "no
-matches". Each hit is a link whose fragment is Gmail's own
+matches". Each query travels over the UI port with a request id, the
+§5 expiry window **re-read from storage for that query** (a change
+takes effect on the next keystroke, not the next page load), and
+the panel's clock — the answer matching the id is the only one
+rendered, and a disconnect fails the search visibly instead of
+leaving it pending forever. Each hit is a link whose fragment is Gmail's own
 `#inbox/<threadId>`; the wiring behind it navigates the open Gmail
 tab, because a side panel document cannot navigate another
 document. Subjects and bodies are mail-controlled text and are
